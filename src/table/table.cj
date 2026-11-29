@@ -197,20 +197,52 @@ protected class Table {
         
         let cmp = index.compareKeyWithBlock(left, key)
         if (cmp >= 0 || left == 0) {
-            return left
+            // 走到这里说明 key <= 本块首条（findBlockPos 给的是「首个块首 ≥ key」的块）。
+            return sameUserKeyGroupStart(left, key)
         }
         
-        // R3 修复：key < 块首 且与块首同属一个 user key（块首即该组首条 = 最大版本）。
+        // key < 块首 且与块首同属一个 user key（块首即该组首条 = 最大版本）。
         // 此时 key 是「readTs ≥ 组内最大存储版本」的 seek（keyWithTs 编码 ts 取反降序，
         // 更大 ts 排更前）——key 实际仍落在该块的 user key 组内（组首条 ≤ readTs 可命中），
         // 必须返回本块而非回退前一块（回退会在前一块内 seek 到块尾而稳定 miss）。
         if (sameUserKey(key, index.keyAt(left))) {
-            return left
+            return sameUserKeyGroupStart(left, key)
         }
         
         return left - 1
     }
     
+    /**
+     * 同一个 user key 的多个版本被拆到相邻 block 时，定位这一组**最早的那一块**。
+     *
+     * 块索引只存「每块首条」，所以「块首是本 user key」并不能说明这一组从本块开始：
+     * 上一块的末条可能同属这一组（值大、每块只放几条时就会拆开）。落点选晚一块，
+     * 块内下界 seek 就只能看到组内偏旧的版本——症状是「读到的总是倒数第几条」。
+     *
+     * 判据用「上一块的末条是否同属本 user key」，而不是「上一块首条」：组可能从上一块
+     * 中间开始。
+     */
+    private func sameUserKeyGroupStart(pos: Int64, key: Array<Byte>): Int64 {
+        var p = pos
+        while (p > 0 && sameUserKey(key, index.keyAt(p)) && sameUserKey(key, blockLastKey(p - 1))) {
+            p--
+        }
+        p
+    }
+
+    /** 某一块的末条 key（块非空；空块按"不同组"处理，返回空数组）。 */
+    private func blockLastKey(idx: Int64): Array<Byte> {
+        if (idx < 0 || idx >= index.blockCount()) {
+            return Array<Byte>(0, repeat: 0)
+        }
+        let iter = BlockIterator(readBlock(idx), index.keyAt(idx))
+        iter.seekToLast()
+        if (iter.isValid()) {
+            return iter.key()
+        }
+        Array<Byte>(0, repeat: 0)
+    }
+
     // 比较两个带 ts 的存储 key 是否同属一个 user key（去掉尾部 8 字节 ts 后相等）
     private func sameUserKey(a: Array<Byte>, b: Array<Byte>): Bool {
         if (a.size <= 8 || b.size <= 8) {
