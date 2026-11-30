@@ -126,4 +126,36 @@ class RepeatWriteTest {
         @Expect(inSst, true)                              // 数据在 SST 里
         @Expect(versionOf(got), "10")                     // 读到的必须是最新那版
     }
+
+    // 每个版本都必须能按「它自己的 ts」精确读回（snapshot / managed 读走的同一条路：
+    // Transaction.get -> db.get(key, readTsOpt) -> TableAdapter 迭代器 seek）。
+    // 修复前：多版本跨块时按中间版本的 ts 读会落到组里偏旧的一块 —— 10 个版本里有 6 个读回旧值。
+    @TestCase
+    func testEveryVersionReadableAtItsOwnTs(): Unit {
+        let dir = "/tmp/badger_rw_exact_ts"
+        if (exists(Path(dir))) { remove(Path(dir), recursive: true) }
+        let db = openAt(dir)
+        let versions = ArrayList<UInt64>()
+        var n: Int64 = 1
+        while (n <= 10) {
+            let v = payloadOf(n, 1400)
+            db.updateOrThrow({ txn => txn.set("k1".toArray(), v) })
+            versions.add(db.get("k1".toArray()).getOrThrow().version)
+            n++
+        }
+        db.close()
+
+        let db2 = openAt(dir)
+        var i: Int64 = 0
+        while (i < versions.size) {
+            let got = db2.get("k1".toArray(), readTsOpt: Some(versions[i]))
+            @Assert(got.isSome(), true)
+            if (let Some(vs) <- got) {
+                @Expect(String.fromUtf8(vs.value), String.fromUtf8(payloadOf(i + 1, 1400)))
+            }
+            i++
+        }
+        db2.close()
+        remove(Path(dir), recursive: true)
+    }
 }

@@ -197,8 +197,10 @@ protected class Table {
         
         let cmp = index.compareKeyWithBlock(left, key)
         if (cmp >= 0 || left == 0) {
-            // 走到这里说明 key <= 本块首条（findBlockPos 给的是「首个块首 ≥ key」的块）。
-            return sameUserKeyGroupStart(left, key)
+            // key >= 本块首条（含精确等于块首），或 key 比全表都小：落点就是本块。
+            // **不要**往左找组起点：key 精确等于某个版本存储 key 时（Table.get / 精确 ts
+            // 查询），往左走会把落点推离目标块，块内下界 seek 解不出该 key → 静默 miss。
+            return left
         }
         
         // key < 块首 且与块首同属一个 user key（块首即该组首条 = 最大版本）。
@@ -224,8 +226,18 @@ protected class Table {
      */
     private func sameUserKeyGroupStart(pos: Int64, key: Array<Byte>): Int64 {
         var p = pos
-        while (p > 0 && sameUserKey(key, index.keyAt(p)) && sameUserKey(key, blockLastKey(p - 1))) {
-            p--
+        while (p > 0 && sameUserKey(key, index.keyAt(p))) {
+            // 上一块的块首就是本组：整块都属于这一组，直接左移，不必读块
+            if (sameUserKey(key, index.keyAt(p - 1))) {
+                p--
+                continue
+            }
+            // 上一块块首是别的 user key：组可能从上一块**中间**开始，读它末条确认一次
+            // 即止（每步都读块的话，组跨 k 块就是 k 次读盘 + k 次解压）
+            if (sameUserKey(key, blockLastKey(p - 1))) {
+                p--
+            }
+            break
         }
         p
     }
