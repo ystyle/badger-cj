@@ -142,11 +142,50 @@ protected class Table {
         // 此时 key 是「readTs ≥ 组内最大存储版本」的 seek（keyWithTs 编码 ts 取反降序，
         // 更大 ts 排更前）——key 实际仍落在该块的 user key 组内（组首条 ≤ readTs 可命中），
         // 必须返回本块而非回退前一块（回退会在前一块内 seek 到块尾而稳定 miss）。
+        //
+        // 但「块首属于本组」只说明组**覆盖**本块开头，不说明组**从**本块开始：值较大时
+        // 一个块只装得下几条，同一 user key 的多版本会拆到相邻块，组可能从上一条块中间
+        // 开始。落点选晚一块，块内下界 seek 就只能看到组里偏旧的版本（症状：读到的总是
+        // 倒数第几条）。所以先回溯到这一组**最早的那一块**再返回。
         if (sameUserKey(key, index.offsets[left].key)) {
-            return left
+            return sameUserKeyGroupStart(left, key)
         }
         
         return left - 1
+    }
+    
+    /**
+     * 同一个 user key 的多个版本被拆到相邻 block 时，定位这一组**最早的那一块**。
+     *
+     * 判据用「上一块的**末条**」而不是块首——组可能从上一块中间开始，看块首会漏。
+     * 每步至多读一个块：上一块块首同属本组 ⇒ 整块都是这组，直接左移不必读块。
+     */
+    private func sameUserKeyGroupStart(pos: Int64, key: Array<Byte>): Int64 {
+        var p = pos
+        while (p > 0 && sameUserKey(key, index.offsets[p].key)) {
+            if (sameUserKey(key, index.offsets[p - 1].key)) {
+                p--
+                continue
+            }
+            if (sameUserKey(key, blockLastKey(p - 1))) {
+                p--
+            }
+            break
+        }
+        p
+    }
+    
+    /** 某一块的末条 key（块非空；空块/非法下标按「不同组」处理，返回空数组）。 */
+    private func blockLastKey(idx: Int64): Array<Byte> {
+        if (idx < 0 || idx >= index.offsets.size) {
+            return Array<Byte>(0, repeat: 0)
+        }
+        let iter = BlockIterator(readBlock(idx), index.offsets[idx].key)
+        iter.seekToLast()
+        if (iter.isValid()) {
+            return iter.key()
+        }
+        Array<Byte>(0, repeat: 0)
     }
     
     // 比较两个带 ts 的存储 key 是否同属一个 user key（去掉尾部 8 字节 ts 后相等）
