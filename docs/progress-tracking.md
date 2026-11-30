@@ -1,7 +1,7 @@
 # Badger-cj 项目进度跟踪
 
-**最后更新：** 2026-11-18  
-**当前阶段：** ✅ **v2.3.1 已发布**（2026-11-18，master → 中心仓；tag v2.3.1）：**开库回收遗留 WAL 的判空修正** —— 判据从「文件大小 == 0」改成「盘上有没有可恢复条目」（`WAL.hasValidEntriesOnDisk`：逐段只读映射 + `scanValidLength(earlyExit)`，跨段判断），修掉两个问题：① mmap 后端崩溃残留是**容量大小的稀疏全零文件**，旧判据漏判 → 为每份残留建 replay memtable（每份至少 1 个 `AtomicStorage` 段，≈5MB）又留在 imm → **50 个残留即让开库 OOM**；② 主段被 seal 成 0 字节、数据在 `<base>.1` 时会被整条误删。删除实现收成 `WAL.deleteSegmentFiles`（`WAL.delete` 共用）；回收失败只告警、不阻塞开库。实测 **285 个残留 open 23.6ms、全部回收、数据完整**。全量 **486/486**。下一步：2.4 arena 原生化（等工具链 1.3.0 线）。  
+**最后更新：** 2026-11-30  
+**当前阶段：** 🔧 **v2.3.2 待发**：**多版本跨 block 的读路径**——① 同一 user key 的多版本被拆到相邻 block 时，`findBlock` 会停在组中段的块，块内下界 seek 只看得到偏旧的版本（写 10 版读到第 7 版；数据一直在盘上，错的是读）；修法：返回前回溯到这一组**最早的那一块**，判据看上一块**末条**，每步至多一次块读。② 回溯**不能**作用在「key 恰好等于块首」的情况（那会把精确命中推离目标块、`Table.get` 静默 miss）。用例 4 条（先红后绿，含精确 ts 读与块首精确命中守卫），全量 **493/493**，GitHub CI 绿（run 46345707651）。  
 **上一阶段：** ✅ **v2.3.0 已发布**（2026-11-10，master → 中心仓；tag v2.3.0）：把 P1-2/P1-4 两项评估结论落成默认——**流式落盘默认开**、**批次预留封顶 2MB**（新增 `Config.MemTableBatchReserveBytes`，公式收敛到 `arena_sizing.cj`）；全量 **481/481**、下游 5 库 + 忆时塔/cjreg 全绿、CI 绿。下一步：2.4 arena 原生化（等工具链 1.3.0 线）。
 
 ---
@@ -395,6 +395,7 @@ KV Entry: KeyLen + Key + ValueLen + Value + UserMeta + Version + ExpiresAt + Met
 
 | 日期 | 版本 | 变更 |
 |------|------|------|
+| 2026-11-30 | master | **同一 user key 的多版本跨 block 时读到旧版本（受影响：2.x ≤ v2.3.1；值较大 → 每块只装几条才触发）**：块索引只存「每块首条」，`findBlock` 用「key 与块首同属一个 user key」判定「本块就是该组起点」——只在「组恰好从本块首条开始」时成立。组从上一块**中间**开始时返回组里偏旧的一块，块内下界 seek 只能看到旧版本（写 10 版读到第 7 版；30 版读到第 27 版）。数据一直在 SST 里，**错的是读**，升级后读就对了。修法：`findBlock` 返回前回溯到这一组**最早的那一块**（判据用上一块**末条**；上一块块首同属本组时整块都属于该组、直接左移不读块 ⇒ 每步至多一次块读）。**同一提交里补掉一处回归**：回溯最初也作用在「key 恰好等于块首」的分支上，会把精确查询推离目标块（同一 user key 40 版、每块 4 条时 8 个块首 key 有 7 个 `Table.get` 静默 miss）——该分支恢复"落点即本块"，回溯只保留在「key 落在块首之前」的分支。用例：`multiver_block_test.cj`（块首 key 精确 get、下界 seek 落到组起点、组从上一块中间开始）+ `repeat_write_test.cj` 增「按每个版本自己的 ts 精确读回」（snapshot/managed 读走的同一条路；修复前 10 版里 6 版读回旧值）。三条在问题代码上均为红。全量 **493/493**，GitHub CI 绿。**1.x 维护线的等价修复是 v1.6.25。** |
 | 2026-11-18 | master | **v2.3.1 发布**：准入核对（与中心仓 2.3.0 制品逐文件 sha256 比对：仅 `src/db/badger.cj`、`src/db/wal.cj` 变化，另新增 1 个测试文件）→ 私有预演（制品 216 项 = cjpm.toml/README/LICENSE/src，sha256 6469bffe…）→ 中心仓 publish success → 索引含 2.3.1、制品 HTTP 200、**下载 sha256 与本地/预演一致**（6469bffe…）→ tag v2.3.1 推 origin/GitHub。闸门：本仓 486/486、GitHub CI（run 44251265768）Linux 绿；Windows job 因 `cjv install sts` 工具链下载失败而红（continue-on-error，不阻断 run 结论） |
 | 2026-11-10 | master | **2.4 arena 原生化设计稿**：`docs/plans/2026-11-10-arena-native-design.md`（205 行）——证据（arena 是 GC 堆最大单项，默认配置 341MB；生产 OOM 形态是「堆没余量」）、方案（Arena 后端抽象：Gc/Native；`malloc/free` 三平台统一；释放挂 `MemTable.decrRef`；保留显式边界检查 + `@When[test]` canary）、默认值策略（2.4.0 默认 Gc，翻默认 5 条判据）、验收（最小堆 768→≤256MB 等 6 项）、风险对策、分期 A/B/C、触发条件（cjvs 1.3.0 窗口）。**只出设计，不实现** |
 | 2026-11-10 | master | **v2.3.0 发布**：私有预演（制品 186 文件 = cjpm.toml/README/LICENSE/src，sha256 7857aa5e…）→ 中心仓 publish success → 索引含 2.3.0、制品 HTTP 200、下载 sha256 与本地一致 → tag v2.3.0 推 origin/GitHub。闸门：本仓 481/481、下游 5 库 + 忆时塔/cjreg 全绿、GitHub CI(Linux) 绿 |
