@@ -82,8 +82,16 @@ class WritePipelineDoneOnceRegressionTest {
     @TestCase
     func testConcurrentCommitsNoLostWrite(): Unit {
         let db = openDb()
+        // 规模按「并发压力够、内存扛得住」定，不是随便取的大数。
+        //
+        // 这个测试用 `inMemory: true`（见 openDb）—— 所有写入都留在内存里，
+        // 没有落盘 flush 来释放。原先 24 × 1500 = 36000 次写在 macOS runner 上
+        // `OutOfMemoryError`（Linux runner 内存宽裕才没暴露）。
+        //
+        // 测的是「并发提交不丢写」，**并发度**才是关键，总次数只是放大竞态窗口。
+        // 24 × 400 = 9600 次仍足够把竞态窗口拉开，内存降到原来的 27%。
         let threads = 24
-        let perThread = 1500
+        let perThread = 400
         let errs = ArrayList<String>()
         let errMutex = Mutex()
         let start = SyncCounter(1)
