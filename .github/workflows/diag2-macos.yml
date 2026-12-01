@@ -53,8 +53,8 @@ jobs:
           set +e
           rm -rf /tmp/badger_allversions_tombstone
           cjpm test -j 4 --no-progress \
-            --filter '*AllVersionsTombstoneTest*' --show-all-output 2>&1 \
-            | sed -E 's/\x1b\[[0-9;]*m//g' | tail -30
+            --filter 'AllVersionsTombstoneTest.*' --show-all-output 2>&1 \
+            | sed -E 's/\x1b\[[0-9;]*m//g' | grep -aE 'CASE:|REASON|PASSED:|FAILED:|ERROR|Permission' | tail -20
           echo "=== 测试退出码: $? ==="
 
           echo
@@ -95,7 +95,7 @@ jobs:
           ( umask 0
             rm -rf /tmp/badger_allversions_tombstone
             cjpm test -j 4 --no-progress \
-              --filter '*AllVersionsTombstoneTest*' 2>&1 \
+              --filter 'AllVersionsTombstoneTest.*' 2>&1 \
               | sed -E 's/\x1b\[[0-9;]*m//g' | grep -aE "FAILED:|Permission denied|Summary" | tail -6
           )
           echo "=== umask 0 之后目录权限 ==="
