@@ -1,13 +1,17 @@
 name: CI (macOS)
 
 # macOS 单独跑，不进入主 CI 必跑矩阵：
-# 公开仓的 macos-14 runner 偶发「排队即 cancelled」（started/completed 相差 1s、无 step、
+# 公开仓的 macOS runner 会「排队即 cancelled」（started/completed 相差 1s、无 step、
 # runner_name 为空），放进主 workflow 会把整轮 run 结论拖成 cancelled。
 # 这里只取可见性：workflow_dispatch 手动触发 + 每周一定时跑。
 #
-# ⚠️ 已知现实：这台 runner 排队被取消的概率很高，历史上一直是 cancelled，
-# 所以这份 workflow **长期等于没有验证**。真正的 macOS 覆盖不能指望它 ——
-# 看到它是 cancelled 时不要当成「代码有问题」，但也**不要**当成「macOS 没问题」。
+# runner 标签用 **macos-15 而不是 macos-14**：后者在本账号下排队被取消是常态
+# （2026-11-16 / 11-23 / 11-30 三次定时 + 12-01 一次手动，全部在 1 秒内被取消、
+# 从未分配 runner），而 `macos-15` 同一时段能正常分配到（xisp 的 release 工作流当天成功）。
+# 换标签后仍需实测确认 —— 若仍被取消，说明是账号级 macOS 配额，不是标签问题。
+#
+# ⚠️ 所以这份 workflow **长期等于没有验证**。看到 cancelled 不要当成「代码有问题」，
+# 但也不该当成「macOS 没问题」。
 on:
   workflow_dispatch:
   schedule:
@@ -15,8 +19,8 @@ on:
 
 jobs:
   build-test:
-    name: 构建 · 单测（macos-14）
-    runs-on: macos-14
+    name: 构建 · 单测（macos-15）
+    runs-on: macos-15
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
