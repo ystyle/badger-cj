@@ -10,15 +10,13 @@ name: CI (macOS)
 # 从未分配 runner），而 `macos-15` 同一时段能正常分配到（xisp 的 release 工作流当天成功）。
 # 换标签后仍需实测确认 —— 若仍被取消，说明是账号级 macOS 配额，不是标签问题。
 #
-# ⚠️ 换到 macos-15 后第一次真正跑起来了（2026-12-01），立刻暴露：
-#     Build 步骤通过（说明 openssl 那条修对了），但 **Unit tests 大面积失败** ——
-#     225 处 `FSException: Failed to open the file /tmp/badger_xxx/0.mem. Permission denied`，
-#     涉及 181 个不同的测试目录，约一半用例没过。
+# ⚠️ 换到 macos-15 后第一次真正跑起来了（2026-12-01），暴露并定位了一个问题：
+#     Build 通过（说明 openssl 那条修对了），但 Unit tests 默认并行下大面积失败 ——
+#     225 处 `Permission denied`、涉及 181 个目录。同 commit 串行（--parallel 1）
+#     则 482 个全过。结论：**测试执行的并发问题**，产品行为本身正确。
+#     现在固定 `--parallel 1`（见 Unit tests 步骤的注释）。
 #
-#     这个 workflow 保持红是**如实反映**：macOS 上的文件打开语义与 Linux 不同，
-#     本仓从未真正验证过这条路径。修好之前不要把红改成 warn 或 continue-on-error。
-#     排查方向：`/tmp` 下的文件创建权限位、mmap 打开模式（本仓写路径依赖 mmapcj）、
-#     以及 `-j` 并行测试之间的目录干扰。
+#     仍待查：为什么 macOS 上并行会互相干扰（Linux runner 并行是通的）。
 on:
   workflow_dispatch:
   schedule:
@@ -69,7 +67,22 @@ jobs:
           CANGJIE_STDX_PATH: ${{ env.CANGJIE_STDX_PATH_STATIC }}/stdx
         run: cjpm build -j 4
 
+      # `--parallel 1` 不是省事，是 macOS 上必须。
+      #
+      # 实测（2026-12-01，macos-15 runner，同一个 commit）：
+      #   默认并行   → 225 处 `FSException: Failed to open the file /tmp/badger_xxx/0.mem.
+      #                Permission denied`，涉及 181 个目录，约一半用例没过
+      #   --parallel 1 → 482 个用例 **FAILED: 0**
+      #
+      # 所以这是**测试执行的并发问题**，不是产品缺陷（串行下产品行为完全正确），
+      # 也不是权限位问题（umask 0022、手工建文件 0644 都正常）、不是 fd 耗尽（上限 10240）。
+      #
+      # 注意 `-j` 与 `--parallel` 是两个东西：前者是**编译**并发，后者才是测试执行并发。
+      # 之前只写 `-j 4`，测试仍按默认并行度跑。
+      #
+      # 待查：为什么 macOS 上并行会互相干扰（Linux runner 并行是通的）。
+      # 在查清之前先串行 —— 宁可 CI 慢，也不要一份红着却没人看的报告。
       - name: Unit tests
         env:
           CANGJIE_STDX_PATH: ${{ env.CANGJIE_STDX_PATH_STATIC }}/stdx
-        run: cjpm test -j 4 --no-progress
+        run: cjpm test -j 4 --parallel 1 --no-progress
