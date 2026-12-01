@@ -67,22 +67,16 @@ jobs:
           CANGJIE_STDX_PATH: ${{ env.CANGJIE_STDX_PATH_STATIC }}/stdx
         run: cjpm build -j 4
 
-      # `--parallel 1` 不是省事，是 macOS 上必须。
+      # 曾经这里固定过 `--parallel 1`，那是**基于错误结论**加的，已撤销。
       #
-      # 实测（2026-12-01，macos-15 runner，同一个 commit）：
-      #   默认并行   → 225 处 `FSException: Failed to open the file /tmp/badger_xxx/0.mem.
-      #                Permission denied`，涉及 181 个目录，约一半用例没过
-      #   --parallel 1 → 482 个用例 **FAILED: 0**
+      # 当时的观察：默认并行下 225 处 `Permission denied`，串行则全过，
+      # 于是判成「测试执行的并发问题」。实际根因在上游 mmapcj：
+      # `open` 被声明成固定参数，而它是 varargs 函数 —— arm64 macOS 上
+      # mode 参数错位，创建出来的文件权限落成 0204（owner 只写不读），
+      # 后续读打开一律 EACCES。串行「看起来能过」只是时序运气。
       #
-      # 所以这是**测试执行的并发问题**，不是产品缺陷（串行下产品行为完全正确），
-      # 也不是权限位问题（umask 0022、手工建文件 0644 都正常）、不是 fd 耗尽（上限 10240）。
-      #
-      # 注意 `-j` 与 `--parallel` 是两个东西：前者是**编译**并发，后者才是测试执行并发。
-      # 之前只写 `-j 4`，测试仍按默认并行度跑。
-      #
-      # 待查：为什么 macOS 上并行会互相干扰（Linux runner 并行是通的）。
-      # 在查清之前先串行 —— 宁可 CI 慢，也不要一份红着却没人看的报告。
+      # mmapcj 1.1.1 修掉后，默认并行在这里也是绿的 —— 别再把 `--parallel 1` 加回来。
       - name: Unit tests
         env:
           CANGJIE_STDX_PATH: ${{ env.CANGJIE_STDX_PATH_STATIC }}/stdx
-        run: cjpm test -j 4 --parallel 1 --no-progress
+        run: cjpm test -j 4 --no-progress
