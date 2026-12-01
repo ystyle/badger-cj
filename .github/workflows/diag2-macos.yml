@@ -1,0 +1,102 @@
+name: 诊断2 (macOS)
+
+# 第二轮诊断：抓失败现场。
+#
+# 上一轮的结论「并发问题」是**错的** —— 固定 `--parallel 1` 后仍有 223 处
+# `Permission denied`。那次误判源于诊断步骤全部 `continue-on-error`，
+# run 显示 success，而我只 grep 到某个包的 `FAILED: 0` 就下了结论。
+#
+# 这一轮只做一件事，但要做准：
+#   单跑一个已知失败的用例，**它失败时 cleanup 不会执行**，于是现场留在 /tmp，
+#   可以直接看 mmapcj 创建出来的 `0.mem` 到底是什么权限。
+#
+# 要回答：
+#   ① 目录权限对不对（drwxr-xr-x？）
+#   ② mmapcj 用 `open(path, O_RDWR|O_CREAT, 0o644)` 创建出来的文件权限是多少
+#   ③ 那个文件到底存不存在（不存在却报 EACCES，说明是别的原因）
+on:
+  workflow_dispatch:
+
+jobs:
+  diagnose:
+    name: 抓现场（macos-15）
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: Zxilly/setup-cangjie@v3
+        with:
+          channel: sts
+          version: auto
+          components: stdx
+
+      - name: Install openssl
+        run: |
+          brew install openssl@3 || brew reinstall openssl@3
+          OSSL="$(brew --prefix openssl@3)"
+          echo "DYLD_LIBRARY_PATH=$OSSL/lib:$DYLD_LIBRARY_PATH" >> "$GITHUB_ENV"
+          echo "LIBRARY_PATH=$OSSL/lib" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=$OSSL/lib/pkgconfig" >> "$GITHUB_ENV"
+
+      - name: Build
+        env:
+          CANGJIE_STDX_PATH: ${{ env.CANGJIE_STDX_PATH_STATIC }}/stdx
+        run: cjpm build -j 4
+
+      # 关键实验。用 `Class.method` 这种带点形式 —— 上一轮写成
+      # `--filter '*testErrorSticksAfterFlushFailure*'` 结果 PASSED: 0 全 SKIPPED。
+      - name: 单跑并保留现场
+        env:
+          CANGJIE_STDX_PATH: ${{ env.CANGJIE_STDX_PATH_STATIC }}/stdx
+        run: |
+          set +e
+          rm -rf /tmp/badger_allversions_tombstone
+          cjpm test -j 4 --no-progress \
+            --filter '*AllVersionsTombstoneTest*' --show-all-output 2>&1 \
+            | sed -E 's/\x1b\[[0-9;]*m//g' | tail -30
+          echo "=== 测试退出码: $? ==="
+
+          echo
+          echo "########## 现场 ##########"
+          D=/tmp/badger_allversions_tombstone
+          echo "--- 目录是否存在/权限 ---"
+          ls -ld "$D" 2>&1 || echo "（目录不存在）"
+          echo "--- 目录内文件（含隐藏）---"
+          ls -la "$D" 2>&1 || echo "（列不出来）"
+          echo "--- 逐项 stat ---"
+          if [ -d "$D" ]; then
+            for f in "$D"/* "$D"/.*; do
+              [ -e "$f" ] || continue
+              stat -f "%Sp  uid=%u gid=%g  size=%z  flags=%Sf  %N" "$f" 2>&1
+            done
+          fi
+          echo "--- 以当前用户能否写入目录 ---"
+          if [ -d "$D" ]; then
+            ( touch "$D/__probe" && echo "目录可写" && rm -f "$D/__probe" ) 2>&1 || echo "目录不可写"
+          fi
+
+      # 对照：mmapcj 单独创建文件时的权限（不经 badger）
+      - name: 对照实验 —— 纯 shell 在同一目录建文件
+        run: |
+          D=/tmp/diag_plain
+          rm -rf "$D" && mkdir -p "$D"
+          printf 'x' > "$D/0.mem"
+          ls -ld "$D"
+          stat -f "%Sp %N" "$D"/*
+
+      # 再对照：把 umask 显式设为 0，看是否改变现象（排除 umask 参与）
+      - name: 对照实验 —— umask 0 下重跑
+        continue-on-error: true
+        env:
+          CANGJIE_STDX_PATH: ${{ env.CANGJIE_STDX_PATH_STATIC }}/stdx
+        run: |
+          set +e
+          ( umask 0
+            rm -rf /tmp/badger_allversions_tombstone
+            cjpm test -j 4 --no-progress \
+              --filter '*AllVersionsTombstoneTest*' 2>&1 \
+              | sed -E 's/\x1b\[[0-9;]*m//g' | grep -aE "FAILED:|Permission denied|Summary" | tail -6
+          )
+          echo "=== umask 0 之后目录权限 ==="
+          ls -ld /tmp/badger_allversions_tombstone 2>&1 || echo "（不存在）"
