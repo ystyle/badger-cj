@@ -4,6 +4,10 @@ name: CI (macOS)
 # 公开仓的 macos-14 runner 偶发「排队即 cancelled」（started/completed 相差 1s、无 step、
 # runner_name 为空），放进主 workflow 会把整轮 run 结论拖成 cancelled。
 # 这里只取可见性：workflow_dispatch 手动触发 + 每周一定时跑。
+#
+# ⚠️ 已知现实：这台 runner 排队被取消的概率很高，历史上一直是 cancelled，
+# 所以这份 workflow **长期等于没有验证**。真正的 macOS 覆盖不能指望它 ——
+# 看到它是 cancelled 时不要当成「代码有问题」，但也**不要**当成「macOS 没问题」。
 on:
   workflow_dispatch:
   schedule:
@@ -22,6 +26,32 @@ jobs:
           channel: sts
           version: auto
           components: stdx
+
+      # macOS runner 上 cjpm 访问 https 中心仓时要 **dlopen libcrypto**，
+      # 找不到就直接 SIGABRT —— 崩溃栈里全是 cjpm 自己的帧
+      # （`Depot.updateIndexWithOutput` → `stdx.net.tls.TlsContext.createContext`），
+      # 看起来像依赖解析崩了，跟 openssl 毫无关联。
+      #
+      # 本仓 `[dependencies]` 里有中心仓的 `mmapcj = "1.1.0"`，`cjpm build` 必然拉索引，
+      # 所以这条**一定会踩**（Linux runner 自带 openssl，不受影响）。
+      #
+      # 两个环境变量缺一不可：
+      # - `DYLD_LIBRARY_PATH` 管**运行期 dlopen**
+      # - `LIBRARY_PATH` 管链接期
+      # 只设后者时现象依旧 —— 崩溃点在运行期的 createContext。
+      - name: Install openssl (cjpm 拉索引需要 dlopen libcrypto)
+        run: |
+          brew install openssl@3 || brew reinstall openssl@3
+          OSSL="$(brew --prefix openssl@3)"
+          echo "OpenSSL: $OSSL"
+          ls -1 "$OSSL/lib" | grep -E '^libcrypto' || true
+          # 断言：少了这两个文件，后面的 cjpm 一定 SIGABRT。
+          # 在这里失败比在一屏 cjpm 栈帧里失败好排查得多。
+          test -f "$OSSL/lib/libcrypto.dylib"
+          test -f "$OSSL/lib/libcrypto.3.dylib"
+          echo "DYLD_LIBRARY_PATH=$OSSL/lib:$DYLD_LIBRARY_PATH" >> "$GITHUB_ENV"
+          echo "LIBRARY_PATH=$OSSL/lib" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=$OSSL/lib/pkgconfig" >> "$GITHUB_ENV"
 
       - name: Build
         env:
