@@ -88,6 +88,9 @@ public func testCopyDir(src: String, dst: String): Unit {
         let dp = "${dst}/${entry.name}"
         if (entry.isDirectory()) {
             testCopyDir(sp, dp)
+        } else if (entry.name == "LOCK") {
+            // 目录锁文件是瞬态元数据：Windows 上被强制字节锁占据，其他句柄读会失败；
+            // 快照后的重新打开会重建它，不需要复制。
         } else if (entry.name.endsWith(".vlog")) {
             // VLog 段按 maxFileSize（默认 1GB）稀疏预分配；测试里绝大多数值为空。
             // 探首 64KB 全 0 = 没有任何有效条目 → 写成空文件（逻辑内容等价，避免整段读入 OOM）。
