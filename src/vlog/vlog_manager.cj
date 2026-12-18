@@ -479,8 +479,10 @@ public class VLogFile {
         }
         if (useMmap && maxFileSize > 0) {
             let m = MmapFile(path.toString(), Int64(maxFileSize))
-            let f = File(path, ReadWrite)
-            return VLogFile(fid, path, Some(f), Some(m), 0, maxFileSize, true, ArrayList<Byte>(), false)
+            // mmap 段只持映射句柄（Windows 上 mmap-cj 的 File 句柄是 share=0，
+            // 再开第二个 File 句柄会 sharing violation）；close 时解除映射后再截断。
+            return VLogFile(fid, path, Option<File>.None, Some(m), 0, maxFileSize, true,
+                ArrayList<Byte>(), false)
         }
         let f = File(path, ReadWrite)
         f.seek(SeekPosition.End(0))
@@ -508,9 +510,13 @@ public class VLogFile {
             mapSize = physicalLen
         }
         if (useMmap && mapSize > 0) {
+            // 扫描结束后先关闭 File，再建立映射（Windows share=0 不能与第二个句柄并存）
+            f.close()
             let m = MmapFile(path.toString(), mapSize)
-            return VLogFile(fid, path, Some(f), Some(m), valid, maxFileSize, true, ArrayList<Byte>(), false)
+            return VLogFile(fid, path, Option<File>.None, Some(m), valid, maxFileSize, true,
+                ArrayList<Byte>(), false)
         }
+        f.seek(SeekPosition.Begin(Int64(valid)))
         return VLogFile(fid, path, Some(f), Option<MmapFile>.None, valid, maxFileSize, false, ArrayList<Byte>(), false)
     }
 
@@ -526,8 +532,9 @@ public class VLogFile {
             valid = VLogFile.scanValidLength(f, physicalLen)
         }
         if (useMmap && physicalLen > 0) {
+            f.close()
             let m = MmapFile(path.toString(), physicalLen, readOnly: true)
-            return VLogFile(fid, path, Some(f), Some(m), valid, maxFileSize, true,
+            return VLogFile(fid, path, Option<File>.None, Some(m), valid, maxFileSize, true,
                 ArrayList<Byte>(), false, readOnly: true)
         }
         return VLogFile(fid, path, Some(f), Option<MmapFile>.None, valid, maxFileSize, false,
@@ -647,25 +654,24 @@ public class VLogFile {
     
     public func close(): Unit {
         if (!inMemory) {
-            if (readOnly) {
-                if (let Some(m) <- mmap) {
-                    m.close()
-                    mmap = None
-                }
-                if (let Some(f) <- file) {
-                    f.close()
-                    file = None
-                }
-                return
-            }
             if (let Some(m) <- mmap) {
-                m.sync()
+                if (!readOnly) {
+                    m.sync()
+                }
                 m.close()
                 mmap = None
+                if (!readOnly) {
+                    // 映射解除后再打开文件截断（Windows 上不能与映射句柄并存）
+                    let f = File(path, ReadWrite)
+                    if (UInt64(f.length) > UInt64(writeOffset)) {
+                        f.setLength(Int64(writeOffset))
+                    }
+                    f.close()
+                }
             }
             if (let Some(f) <- file) {
                 // 回收未写入的预分配空间：物理长度缩回实际有效数据长度
-                if (UInt64(f.length) > UInt64(writeOffset)) {
+                if (!readOnly && UInt64(f.length) > UInt64(writeOffset)) {
                     f.setLength(Int64(writeOffset))
                 }
                 f.close()
