@@ -18,6 +18,10 @@ class ReadOnlyTest {
     private func dirDigest(dir: String): String {
         let names = ArrayList<String>()
         for (entry in Directory.readFrom(Path(dir))) {
+            // LOCK 是目录锁元数据；Windows 上只读打开可能补建 0 字节 LOCK（设计文档 §5.4 例外）
+            if (entry.name == "LOCK") {
+                continue
+            }
             names.add(entry.name)
         }
         names.sort()
