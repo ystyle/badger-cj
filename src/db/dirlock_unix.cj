@@ -90,51 +90,61 @@ private func cStringBytes(s: String): Array<Byte> {
 @When[os != "Windows"]
 protected class DirLock {
     private let dir: String
+    private let key: String
+    private let readOnly: Bool
     private var fd: Int32
     private var released: Bool
 
-    private init(dir: String, fd: Int32) {
+    private init(dir: String, key: String, readOnly: Bool, fd: Int32) {
         this.dir = dir
+        this.key = key
+        this.readOnly = readOnly
         this.fd = fd
         this.released = false
     }
 
     public static func acquire(dir: String, readOnly: Bool): DirLock {
-        let cbytes = cStringBytes(dir)
-        var fd: Int32 = -1
-        unsafe {
-            let handle = acquireArrayRawData(cbytes)
-            fd = open(handle.pointer, DIR_LOCK_O_RDONLY, 0u32)
-            releaseArrayRawData(handle)
-        }
-        if (fd < 0) {
-            throw BadgerException.ioError("cannot open data directory for locking: ${dir}")
-        }
-        var fcntlRet: Int32 = 0
-        unsafe {
-            fcntlRet = fcntl(fd, DIR_LOCK_F_SETFD, DIR_LOCK_FD_CLOEXEC)
-        }
-        if (fcntlRet < 0) {
-            unsafe { close(fd) }
-            throw BadgerException.ioError("cannot set close-on-exec on data directory lock: ${dir}")
-        }
-        let op = (if (readOnly) { DIR_LOCK_SH } else { DIR_LOCK_EX }) | DIR_LOCK_NB
-        var ret: Int32 = 0
-        unsafe {
-            ret = flock(fd, op)
-        }
-        if (ret != 0) {
-            let err = unsafe { currentErrno() }
-            unsafe { close(fd) }
-            if (err == lockWouldBlockErrno()) {
-                throw BadgerException.directoryLocked(dir, readDirLockInfo(dir))
+        let key = acquireProcessDirLock(dir, readOnly)
+        try {
+            let cbytes = cStringBytes(dir)
+            var fd: Int32 = -1
+            unsafe {
+                let handle = acquireArrayRawData(cbytes)
+                fd = open(handle.pointer, DIR_LOCK_O_RDONLY, 0u32)
+                releaseArrayRawData(handle)
             }
-            throw BadgerException.ioError("flock failed (errno=${err}): ${dir}")
+            if (fd < 0) {
+                throw BadgerException.ioError("cannot open data directory for locking: ${dir}")
+            }
+            var fcntlRet: Int32 = 0
+            unsafe {
+                fcntlRet = fcntl(fd, DIR_LOCK_F_SETFD, DIR_LOCK_FD_CLOEXEC)
+            }
+            if (fcntlRet < 0) {
+                unsafe { close(fd) }
+                throw BadgerException.ioError("cannot set close-on-exec on data directory lock: ${dir}")
+            }
+            let op = (if (readOnly) { DIR_LOCK_SH } else { DIR_LOCK_EX }) | DIR_LOCK_NB
+            var ret: Int32 = 0
+            unsafe {
+                ret = flock(fd, op)
+            }
+            if (ret != 0) {
+                let err = unsafe { currentErrno() }
+                unsafe { close(fd) }
+                if (err == lockWouldBlockErrno()) {
+                    throw BadgerException.directoryLocked(dir, readDirLockInfo(dir))
+                }
+                throw BadgerException.ioError("flock failed (errno=${err}): ${dir}")
+            }
+            if (!readOnly) {
+                writeDirLockInfo(dir)
+            }
+            DirLock(dir, key, readOnly, fd)
+        } catch (e: Exception) {
+            releaseProcessDirLock(key, readOnly)
+            throw e
         }
-        if (!readOnly) {
-            writeDirLockInfo(dir)
-        }
-        DirLock(dir, fd)
     }
 
     public func release(): Unit {
@@ -146,6 +156,7 @@ protected class DirLock {
             unsafe { close(fd) }
             fd = -1
         }
+        releaseProcessDirLock(key, readOnly)
     }
 
     public func isReleased(): Bool {
