@@ -49,7 +49,7 @@ class VLogReopenSegmentTest {
     func testReopenRestoresSegmentsAndWriteOffset() {
         let dir = Path("/tmp/test_vlog_reopen_segments")
         vlogReopenCleanup(dir)
-        Directory.create(dir.toString())
+        Directory.create(dir.toString(), recursive: true)
 
         var opt = VLogOptions()
         opt.maxFileSize = 512u32
@@ -97,7 +97,7 @@ class VLogReopenSegmentTest {
     func testReopenSegmentExactlyAtMaxFileSize() {
         let dir = Path("/tmp/test_vlog_reopen_exact_max")
         vlogReopenCleanup(dir)
-        Directory.create(dir.toString())
+        Directory.create(dir.toString(), recursive: true)
 
         // 单条编码长度恰为 100 字节（13 固定开销 + key 2 + value 85），maxFileSize=300 → 恰好 3 条填满
         var opt = VLogOptions()
@@ -136,7 +136,7 @@ class VLogReopenSegmentTest {
     func testReopenTruncatesCorruptTail() {
         let dir = Path("/tmp/test_vlog_reopen_corrupt_tail")
         vlogReopenCleanup(dir)
-        Directory.create(dir.toString())
+        Directory.create(dir.toString(), recursive: true)
 
         var vlog = VLogManager(dir)
         let values = ArrayList<Array<Byte>>()
@@ -177,7 +177,7 @@ class VLogReopenSegmentTest {
     func testReopenStopsAtChecksumMismatch() {
         let dir = Path("/tmp/test_vlog_reopen_bad_crc")
         vlogReopenCleanup(dir)
-        Directory.create(dir.toString())
+        Directory.create(dir.toString(), recursive: true)
 
         var vlog = VLogManager(dir)
         let keepValue = vlogReopenValue("keep-", 64)
@@ -209,7 +209,7 @@ class VLogReopenSegmentTest {
     func testReopenIgnoresNonSegmentFiles() {
         let dir = Path("/tmp/test_vlog_reopen_junk")
         vlogReopenCleanup(dir)
-        Directory.create(dir.toString())
+        Directory.create(dir.toString(), recursive: true)
 
         var vlog = VLogManager(dir)
         let value = vlogReopenValue("real-", 32)
@@ -222,7 +222,7 @@ class VLogReopenSegmentTest {
         vlogReopenAppend(dir.join("abc.vlog"), one)
         vlogReopenAppend(dir.join(".vlog"), one)
         vlogReopenAppend(dir.join("007.vlog"), one)
-        Directory.create(dir.join("9.vlog").toString())
+        Directory.create(dir.join("9.vlog").toString(), recursive: true)
 
         vlog = VLogManager(dir)
         @Assert(vlog.getFileCount(), 1)
@@ -240,7 +240,7 @@ class VLogReopenSegmentTest {
     func testReopenEmptyDirCreatesFirstSegment() {
         let dir = Path("/tmp/test_vlog_reopen_empty")
         vlogReopenCleanup(dir)
-        Directory.create(dir.toString())
+        Directory.create(dir.toString(), recursive: true)
 
         let vlog = VLogManager(dir)
         @Assert(vlog.getFileCount(), 1)
@@ -259,7 +259,7 @@ class VLogReopenSegmentTest {
     func testReopenWithLargeFidAndEmptySegment() {
         let dir = Path("/tmp/test_vlog_reopen_large_fid")
         vlogReopenCleanup(dir)
-        Directory.create(dir.toString())
+        Directory.create(dir.toString(), recursive: true)
 
         // 单条编码 35 字节；maxFileSize=35 → 一条即填满一段，下一条必换段
         var opt = VLogOptions()

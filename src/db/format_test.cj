@@ -27,7 +27,7 @@ class FormatTest {
     func testLegacyDirWithoutFormatIsAcceptedAndBackfilled(): Unit {
         let dir = "/tmp/badger_format_legacy"
         cleanupDir(dir)
-        Directory.create(dir)
+        Directory.create(dir, recursive: true)
         let db = Badger.open(Config(dir: dir, memTableSize: 64 * 1024u64, disableWAL: true))
         db.close()
         @Assert(exists(Path("${dir}/FORMAT")), true)
@@ -38,7 +38,7 @@ class FormatTest {
     func testRejectsHigherFormat(): Unit {
         let dir = "/tmp/badger_format_higher"
         cleanupDir(dir)
-        Directory.create(dir)
+        Directory.create(dir, recursive: true)
         writeFormatText(dir, "format=2\nfeatures=\n")
         var thrown = false
         try {
@@ -55,7 +55,7 @@ class FormatTest {
     func testRejectsUnknownFeature(): Unit {
         let dir = "/tmp/badger_format_feature"
         cleanupDir(dir)
-        Directory.create(dir)
+        Directory.create(dir, recursive: true)
         writeFormatText(dir, "format=1\nfeatures=encryption-v1\n")
         var thrown = false
         try {
@@ -72,7 +72,7 @@ class FormatTest {
     func testRejectsCorruptFormat(): Unit {
         let dir = "/tmp/badger_format_corrupt"
         cleanupDir(dir)
-        Directory.create(dir)
+        Directory.create(dir, recursive: true)
         writeFormatText(dir, "format=\n")
         var thrown = false
         try {

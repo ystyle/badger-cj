@@ -175,7 +175,7 @@ class ReadOnlyTest {
     func testReadOnlyWalReadDoesNotTruncateSegments(): Unit {
         let dir = "/tmp/badger_ro_wal_segments"
         cleanupDir(dir)
-        Directory.create(Path(dir))
+        Directory.create(Path(dir), recursive: true)
         let base = "${dir}/1.mem"
         let wal = WAL.open(base, capacity: 64, useMmap: true)
         let n: Int64 = 60

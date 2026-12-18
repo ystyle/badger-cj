@@ -17,7 +17,7 @@ class BackupTest {
         let backupDir = "/tmp/badger_backup_file_${DateTime.now().hashCode()}"
         BackupTest.cleanupTestDir(testDir)
         BackupTest.cleanupTestDir(backupDir)
-        Directory.create(backupDir)
+        Directory.create(backupDir, recursive: true)
         
         let config = Config(dir: testDir, memTableSize: 64 * 1024u64, disableWAL: true, valueThreshold: 1024 * 1024u64)
         let db = Badger.open(config)
@@ -62,7 +62,7 @@ class BackupTest {
         let backupDir = "/tmp/badger_backup_ttl_file_${DateTime.now().hashCode()}"
         BackupTest.cleanupTestDir(testDir)
         BackupTest.cleanupTestDir(backupDir)
-        Directory.create(backupDir)
+        Directory.create(backupDir, recursive: true)
         
         let config = Config(dir: testDir, memTableSize: 64 * 1024u64, disableWAL: true, valueThreshold: 1024 * 1024u64)
         let db = Badger.open(config)
@@ -100,7 +100,7 @@ class BackupTest {
         let backupDir = "/tmp/badger_backup_inc_file_${DateTime.now().hashCode()}"
         BackupTest.cleanupTestDir(testDir)
         BackupTest.cleanupTestDir(backupDir)
-        Directory.create(backupDir)
+        Directory.create(backupDir, recursive: true)
         
         let config = Config(dir: testDir, memTableSize: 64 * 1024u64, disableWAL: true, valueThreshold: 1024 * 1024u64)
         let db = Badger.open(config)
@@ -149,7 +149,7 @@ class BackupTest {
         let backupDir = "/tmp/badger_backup_empty_file_${DateTime.now().hashCode()}"
         BackupTest.cleanupTestDir(testDir)
         BackupTest.cleanupTestDir(backupDir)
-        Directory.create(backupDir)
+        Directory.create(backupDir, recursive: true)
         
         let config = Config(dir: testDir, memTableSize: 64 * 1024u64, disableWAL: true, valueThreshold: 1024 * 1024u64)
         let db = Badger.open(config)
@@ -183,7 +183,7 @@ class BackupTest {
         let backupDir = "/tmp/badger_backup_meta_file_${DateTime.now().hashCode()}"
         BackupTest.cleanupTestDir(testDir)
         BackupTest.cleanupTestDir(backupDir)
-        Directory.create(backupDir)
+        Directory.create(backupDir, recursive: true)
         
         let config = Config(dir: testDir, memTableSize: 64 * 1024u64, disableWAL: true, valueThreshold: 1024 * 1024u64)
         let db = Badger.open(config)
@@ -230,7 +230,7 @@ class BackupTest {
         let backupDir = "/tmp/badger_backup_wal_file_${DateTime.now().hashCode()}"
         BackupTest.cleanupTestDir(testDir)
         BackupTest.cleanupTestDir(backupDir)
-        Directory.create(backupDir)
+        Directory.create(backupDir, recursive: true)
         
         // 使用 WAL（不设置 disableWAL）
         let config = Config(dir: testDir, memTableSize: 64 * 1024u64)

@@ -24,7 +24,7 @@ class TableDataTest {
     func testMmapAndMemoryTableDataEquivalent(): Unit {
         let dir = "./test_table_data_equiv"
         cleanup(dir)
-        Directory.create(dir)
+        Directory.create(dir, recursive: true)
         let path = "${dir}/1.sst"
 
         // 构建一张含 64 个 key 的表并落盘
@@ -78,7 +78,7 @@ class TableDataTest {
         // 索引在文件尾部：按需解析只读末尾若干字节，不依赖全量数据。
         let dir = "./test_table_data_ondemand"
         cleanup(dir)
-        Directory.create(dir)
+        Directory.create(dir, recursive: true)
         let path = "${dir}/2.sst"
 
         let builder = TableBuilder(blockSize: 1024)

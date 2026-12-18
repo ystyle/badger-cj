@@ -23,7 +23,7 @@ class VLogIterateStreamTest {
     func testIterateLargeSegmentInOrder(): Unit {
         let dir = "./test_vlog_iterate_stream"
         if (exists(Path(dir))) { remove(Path(dir), recursive: true) }
-        Directory.create(Path(dir))
+        Directory.create(Path(dir), recursive: true)
         var opt = VLogOptions()
         opt.maxFileSize = 1 << 20
         let vlog = VLogManager(Path(dir), opt: opt)
@@ -58,7 +58,7 @@ class VLogIterateStreamTest {
     func testIterateWithFileBackend(): Unit {
         let dir = "./test_vlog_iterate_file"
         if (exists(Path(dir))) { remove(Path(dir), recursive: true) }
-        Directory.create(Path(dir))
+        Directory.create(Path(dir), recursive: true)
         var opt = VLogOptions()
         opt.maxFileSize = 1 << 20
         opt.useMmap = false
@@ -81,7 +81,7 @@ class VLogIterateStreamTest {
     func testIterateStopsOnCallbackFalse(): Unit {
         let dir = "./test_vlog_iterate_break"
         if (exists(Path(dir))) { remove(Path(dir), recursive: true) }
-        Directory.create(Path(dir))
+        Directory.create(Path(dir), recursive: true)
         let vlog = VLogManager(Path(dir))
         for (i in 0..50) {
             vlog.write(LogEntry("b${i}".toArray(), "v".toArray()))

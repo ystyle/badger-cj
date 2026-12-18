@@ -91,7 +91,7 @@ class IoUringFileWriterTest {
         let testFile = "${testDir}/test.txt"
         
         cleanupTestDir(testDir)
-        Directory.create(Path(testDir))
+        Directory.create(Path(testDir), recursive: true)
         
         let writer = IoUringFileWriter(testFile, entries: 16)
         
@@ -116,7 +116,7 @@ class IoUringFileWriterTest {
         let testFile = "${testDir}/multi.txt"
         
         cleanupTestDir(testDir)
-        Directory.create(Path(testDir))
+        Directory.create(Path(testDir), recursive: true)
         
         let writer = IoUringFileWriter(testFile, entries: 16)
         
@@ -152,7 +152,7 @@ class IoUringFileWriterTest {
         }
         let testDir = "/tmp/io_uring_fallback_test"
         cleanupTestDir(testDir)
-        Directory.create(Path(testDir))
+        Directory.create(Path(testDir), recursive: true)
 
         let reqs = ArrayList<FileWriteRequest>()
         reqs.add(FileWriteRequest(testDir + "/a.sst", "hello".toArray()))

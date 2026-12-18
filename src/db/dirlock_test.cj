@@ -76,7 +76,7 @@ class DirLockTest {
     func testFailedOpenReleasesLock(): Unit {
         let dir = "/tmp/badger_lock_failed_open"
         cleanupDir(dir)
-        Directory.create(Path(dir))
+        Directory.create(Path(dir), recursive: true)
         let formatPath = dir + "/FORMAT"
         File.writeTo(Path(formatPath), "format=999\nfeatures=\n".toArray())
 
@@ -133,7 +133,28 @@ class DirLockTest {
         let waitFut = spawn { proc.wait() }
         waitFut.get(Duration.second * 10)
 
-        let db = Badger.open(opt)
+        // Windows 进程退出信号到达与锁句柄关闭之间可能有极短窗口，给一小段收敛时间
+        var dbOpt: ?Badger = None
+        var tries = 0
+        while (dbOpt.isNone() && tries < 100) {
+            try {
+                dbOpt = Some(Badger.open(opt))
+            } catch (e: BadgerException) {
+                match (e.code) {
+                    case ErrorCode.DirectoryLocked =>
+                        if (tries == 99) {
+                            throw e
+                        }
+                    case _ => throw e
+                }
+                sleep(Duration.millisecond * 20)
+            }
+            tries++
+        }
+        let db = match (dbOpt) {
+            case Some(d) => d
+            case None => throw BadgerException.directoryLocked(dir, "")
+        }
         @Assert(db.get("missing".toArray()).isNone(), true)
         db.close()
         remove(Path(ready))

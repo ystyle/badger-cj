@@ -24,7 +24,7 @@ class WALTest {
         if (exists(testDir)) {
             remove(testDir, recursive: true)
         }
-        Directory.create(testDir.toString())
+        Directory.create(testDir.toString(), recursive: true)
         
         let walPath = testDir.toString() + "/test.wal"
         let wal = WAL.open(walPath)
@@ -80,7 +80,7 @@ class WALTest {
         if (exists(testDir)) {
             remove(testDir, recursive: true)
         }
-        Directory.create(testDir.toString())
+        Directory.create(testDir.toString(), recursive: true)
         let walPath = testDir.toString() + "/9.mem"
         let cap: Int64 = 5 * 1024 * 1024 * 1024
 
@@ -124,7 +124,7 @@ class WALTest {
         if (exists(testDir)) {
             remove(testDir, recursive: true)
         }
-        Directory.create(testDir.toString())
+        Directory.create(testDir.toString(), recursive: true)
         let walPath = testDir.toString() + "/1.mem"
         let cap: Int64 = 4096
 
@@ -174,7 +174,7 @@ class WALTest {
         if (exists(testDir)) {
             remove(testDir, recursive: true)
         }
-        Directory.create(testDir.toString())
+        Directory.create(testDir.toString(), recursive: true)
         let db = Badger.open(Config(dir: testDir.toString(), memTableSize: 64 * 1024u64))
         for (i in 0..4000) {
             let entries = ArrayList<Entry>()
@@ -194,7 +194,7 @@ class WALTest {
         if (exists(testDir)) {
             remove(testDir, recursive: true)
         }
-        Directory.create(testDir.toString())
+        Directory.create(testDir.toString(), recursive: true)
         
         let walPath = testDir.toString() + "/test.wal"
         let wal1 = WAL.open(walPath)
@@ -244,7 +244,7 @@ class WALTest {
         if (exists(testDir)) {
             remove(testDir, recursive: true)
         }
-        Directory.create(testDir.toString())
+        Directory.create(testDir.toString(), recursive: true)
         
         let walPath = testDir.toString() + "/test.wal"
         let wal = WAL.open(walPath)
@@ -270,7 +270,7 @@ class WALTest {
         if (exists(testDir)) {
             remove(testDir, recursive: true)
         }
-        Directory.create(testDir.toString())
+        Directory.create(testDir.toString(), recursive: true)
         
         let walPath = testDir.toString() + "/test.wal"
         let wal = WAL.open(walPath)
@@ -291,7 +291,7 @@ class WALTest {
         if (exists(testDir)) {
             remove(testDir, recursive: true)
         }
-        Directory.create(testDir.toString())
+        Directory.create(testDir.toString(), recursive: true)
         
         let opt = Config(dir: testDir.toString(), memTableSize: 1024 * 1024u64)
         

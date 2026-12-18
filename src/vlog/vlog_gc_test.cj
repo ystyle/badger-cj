@@ -119,7 +119,7 @@ class VLogManagerGCTest {
         if (exists(dir)) {
             remove(dir, recursive: true)
         }
-        Directory.create(dir.toString())
+        Directory.create(dir.toString(), recursive: true)
         
         let vlog = VLogManager(dir)
         
@@ -143,7 +143,7 @@ class VLogManagerGCTest {
         if (exists(dir)) {
             remove(dir, recursive: true)
         }
-        Directory.create(dir.toString())
+        Directory.create(dir.toString(), recursive: true)
         
         let vlog = VLogManager(dir)
         
@@ -172,7 +172,7 @@ class VLogManagerGCTest {
         if (exists(dir)) {
             remove(dir, recursive: true)
         }
-        Directory.create(dir.toString())
+        Directory.create(dir.toString(), recursive: true)
         
         let vlog = VLogManager(dir)
         
@@ -191,7 +191,7 @@ class VLogManagerGCTest {
         if (exists(dir)) {
             remove(dir, recursive: true)
         }
-        Directory.create(dir.toString())
+        Directory.create(dir.toString(), recursive: true)
         
         let vlog = VLogManager(dir)
         
@@ -215,7 +215,7 @@ class VLogManagerGCTest {
         if (exists(dir)) {
             remove(dir, recursive: true)
         }
-        Directory.create(dir.toString())
+        Directory.create(dir.toString(), recursive: true)
         
         let vlog = VLogManager(dir)
         
@@ -237,7 +237,7 @@ class VLogManagerGCTest {
         if (exists(dir)) {
             remove(dir, recursive: true)
         }
-        Directory.create(dir.toString())
+        Directory.create(dir.toString(), recursive: true)
         
         let mockDb = MockVLogGCDB()
         // 段容量调小以产生多段：rewrite 拒绝当前段（对齐 go：fid 必须 < maxFid）

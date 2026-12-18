@@ -12,7 +12,7 @@ class WalBatchTest {
     func testWriteBatchAcrossSegments(): Unit {
         let dir = "/tmp/badger_wal_batch_segments"
         cleanupDir(dir)
-        Directory.create(dir)
+        Directory.create(dir, recursive: true)
         let path = "${dir}/1.mem"
         // 段容量 256B：每条 ~29B，一批 40 条必然跨多段
         let wal = WAL.open(path, capacity: 256, useMmap: true)
@@ -51,7 +51,7 @@ class WalBatchTest {
     func testBatchInterleavedWithSingleWrite(): Unit {
         let dir = "/tmp/badger_wal_batch_interleave"
         cleanupDir(dir)
-        Directory.create(dir)
+        Directory.create(dir, recursive: true)
         let path = "${dir}/1.mem"
         let wal = WAL.open(path, capacity: 4096, useMmap: true)
         wal.write("s-0".toArray(), "v0".toArray())

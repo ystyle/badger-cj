@@ -65,7 +65,7 @@ class VLogManagerTest {
         if (exists(dir)) {
             remove(dir, recursive: true)
         }
-        Directory.create(dir.toString())
+        Directory.create(dir.toString(), recursive: true)
         
         let vlog = VLogManager(dir)
         
@@ -91,7 +91,7 @@ class VLogManagerTest {
         if (exists(dir)) {
             remove(dir, recursive: true)
         }
-        Directory.create(dir.toString())
+        Directory.create(dir.toString(), recursive: true)
         
         let vlog = VLogManager(dir)
         
@@ -118,7 +118,7 @@ class VLogManagerTest {
         // 而逻辑大小 size() 只能是实际写入量——若沿用文件长度会被撑到 maxFileSize。
         let dir = Path("/tmp/test_vlog_mmap_prealloc")
         if (exists(dir)) { remove(dir, recursive: true) }
-        Directory.create(dir.toString())
+        Directory.create(dir.toString(), recursive: true)
 
         var opt = VLogOptions()
         opt.maxFileSize = 1 << 20
@@ -142,7 +142,7 @@ class VLogManagerTest {
         // 既不能从 0 开始（会覆盖旧 value），也不能用预分配后的文件长度（会写出空洞）。
         let dir = Path("/tmp/test_vlog_reopen")
         if (exists(dir)) { remove(dir, recursive: true) }
-        Directory.create(dir.toString())
+        Directory.create(dir.toString(), recursive: true)
 
         let vlog1 = VLogManager(dir)
         let vp1 = vlog1.write(LogEntry("k1".toArray(), "v1".toArray()))
@@ -165,7 +165,7 @@ class VLogManagerTest {
         // 小 maxFileSize 强制换段：每个 value 都要能按指针读回。
         let dir = Path("/tmp/test_vlog_rotate")
         if (exists(dir)) { remove(dir, recursive: true) }
-        Directory.create(dir.toString())
+        Directory.create(dir.toString(), recursive: true)
 
         var opt = VLogOptions()
         opt.maxFileSize = 4096
@@ -193,7 +193,7 @@ class VLogManagerTest {
         // useMmap=false 走无缓冲 File.write（v1.x 路径）：不预分配，物理长度 = 实际写入量。
         let dir = Path("/tmp/test_vlog_no_mmap")
         if (exists(dir)) { remove(dir, recursive: true) }
-        Directory.create(dir.toString())
+        Directory.create(dir.toString(), recursive: true)
 
         var opt = VLogOptions()
         opt.maxFileSize = 1 << 20
@@ -216,7 +216,7 @@ class VLogManagerTest {
         if (exists(dir)) {
             remove(dir, recursive: true)
         }
-        Directory.create(dir.toString())
+        Directory.create(dir.toString(), recursive: true)
         
         let vlog = VLogManager(dir)
         
@@ -244,7 +244,7 @@ class VLogManagerTest {
         if (exists(dir)) {
             remove(dir, recursive: true)
         }
-        Directory.create(dir.toString())
+        Directory.create(dir.toString(), recursive: true)
         
         let vlog = VLogManager(dir)
         
@@ -268,7 +268,7 @@ class VLogManagerTest {
         if (exists(dir)) {
             remove(dir, recursive: true)
         }
-        Directory.create(dir.toString())
+        Directory.create(dir.toString(), recursive: true)
         
         let vlog = VLogManager(dir)
         
@@ -291,7 +291,7 @@ class VLogManagerTest {
         if (exists(dir)) {
             remove(dir, recursive: true)
         }
-        Directory.create(dir.toString())
+        Directory.create(dir.toString(), recursive: true)
         
         let vlog = VLogManager(dir)
         
@@ -310,7 +310,7 @@ class VLogManagerTest {
         if (exists(dir)) {
             remove(dir, recursive: true)
         }
-        Directory.create(dir.toString())
+        Directory.create(dir.toString(), recursive: true)
         
         let vlog = VLogManager(dir)
         
@@ -339,7 +339,7 @@ class VLogManagerTest {
         if (exists(dir)) {
             remove(dir, recursive: true)
         }
-        Directory.create(dir.toString())
+        Directory.create(dir.toString(), recursive: true)
         
         var savedVp: ValuePointer = ValuePointer(0, 0, 0)
         
@@ -370,7 +370,7 @@ class VLogManagerTest {
         if (exists(dir)) {
             remove(dir, recursive: true)
         }
-        Directory.create(dir.toString())
+        Directory.create(dir.toString(), recursive: true)
         
         var savedVps = ArrayList<ValuePointer>()
         

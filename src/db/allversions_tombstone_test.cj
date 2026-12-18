@@ -77,7 +77,7 @@ class AllVersionsTombstoneTest {
         cleanupDir(srcDir)
         cleanupDir(dstDir)
         cleanupDir(backupDir)
-        Directory.create(backupDir)
+        Directory.create(backupDir, recursive: true)
 
         let srcCfg = Config(dir: srcDir, memTableSize: 64 * 1024u64, disableWAL: true)
         let db = Badger.open(srcCfg)
