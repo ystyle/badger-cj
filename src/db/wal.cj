@@ -98,8 +98,10 @@ public class WAL {
             mapSize = minSize
         }
         this.mmap = Some(MmapFile(segPath, mapSize))
-        let f = File(Path(segPath), ReadWrite)
-        this.file = Some(f)
+        // mmap 段不再同时持有第二个 File 句柄：Windows 上 mmap-cj 以 share=0 打开文件，
+        // 同进程再开一个 File 句柄会 sharing violation；读写/恢复全部走 mmap，
+        // 需要截断时在 sealCurrentSegment 解除映射后再重新打开文件。
+        this.file = None
         if (existed) {
             // 已存在的段（含崩溃残留）：writeOffset 必须是**有效数据长度**，而不是文件长度——
             // 预分配文件的长度是 capacity，直接当作写偏移会让容量检查立刻判定"已满"，
@@ -117,6 +119,15 @@ public class WAL {
             m.sync()
             m.close()
             mmap = None
+            let segPath = segmentPath(pathStr, segIndex)
+            if (exists(Path(segPath))) {
+                let f = File(Path(segPath), ReadWrite)
+                if (f.length > writeOffset) {
+                    f.setLength(writeOffset)
+                }
+                f.close()
+            }
+            return
         }
         if (let Some(f) <- file) {
             // 回收未写入的预分配空间：段长度 == 该段实际写入长度
