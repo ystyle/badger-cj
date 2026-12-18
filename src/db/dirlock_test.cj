@@ -4,7 +4,7 @@ import std.unittest.*
 import std.unittest.testmacro.*
 import std.fs.*
 import std.time.*
-import std.process.{launch, ProcessRedirect}
+import std.process.{launch, ProcessRedirect, Process}
 
 /**
  * 进程目录锁测试：独占/共享语义、同进程重复打开、打开失败释放锁、
@@ -129,8 +129,9 @@ class DirLockTest {
         expectLocked({ => let _ = Badger.open(opt.withReadOnly(true)) }, "parent RO while child holds")
 
         // 强杀子进程：内核关闭句柄/释放锁，下一次打开无需等待任何 TTL
-        proc.terminate(force: true)
-        proc.wait()
+        Process.of(proc.pid).terminate(force: true)
+        let waitFut = spawn { proc.wait() }
+        waitFut.get(Duration.second * 10)
 
         let db = Badger.open(opt)
         @Assert(db.get("missing".toArray()).isNone(), true)

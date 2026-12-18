@@ -2,6 +2,8 @@ package badgercj.db
 
 import std.fs.*
 import std.env.getProcessId
+import std.collection.HashMap
+import std.sync.Mutex
 
 /**
  * 目录锁的诊断信息（`<dir>/LOCK`）。
@@ -28,5 +30,63 @@ protected func writeDirLockInfo(dir: String): Unit {
         File.writeTo(Path(dir + "/LOCK"), ("pid=" + getProcessId().toString() + "\n").toArray())
     } catch (e: Exception) {
         // 诊断信息不是锁的一部分，写失败不影响正确性
+    }
+}
+
+// —— 进程内同一路径的锁表 ——
+//
+// OS 锁负责跨进程互斥；这层负责同一进程内重复打开时的确定性报错（Unix flock 的
+// open-file-description 语义与 Windows LockFileEx 对同进程第二个句柄的行为不完全一致），
+// 并按 canonicalize 后的路径归并 `dir` / `dir/.` / 符号链接等别名。
+private class DirLockProcessState {
+    var exclusive: Bool = false
+    var shared: Int64 = 0
+}
+
+private let dirLockProcessMutex = Mutex()
+private let dirLockProcessStates = HashMap<String, DirLockProcessState>()
+
+protected func acquireProcessDirLock(dir: String, readOnly: Bool): String {
+    let key = try {
+        canonicalize(Path(dir)).toString()
+    } catch (e: Exception) {
+        dir
+    }
+    synchronized(dirLockProcessMutex) {
+        let state = match (dirLockProcessStates.get(key)) {
+            case Some(s) => s
+            case None =>
+                let s = DirLockProcessState()
+                dirLockProcessStates[key] = s
+                s
+        }
+        if (state.exclusive || (!readOnly && state.shared > 0)) {
+            throw BadgerException.directoryLocked(dir, readDirLockInfo(dir))
+        }
+        if (readOnly) {
+            state.shared++
+        } else {
+            state.exclusive = true
+        }
+    }
+    key
+}
+
+protected func releaseProcessDirLock(key: String, readOnly: Bool): Unit {
+    synchronized(dirLockProcessMutex) {
+        match (dirLockProcessStates.get(key)) {
+            case Some(state) =>
+                if (readOnly) {
+                    if (state.shared > 0) {
+                        state.shared--
+                    }
+                } else {
+                    state.exclusive = false
+                }
+                if (state.shared <= 0 && !state.exclusive) {
+                    dirLockProcessStates.remove(key)
+                }
+            case None => ()
+        }
     }
 }
