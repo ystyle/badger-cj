@@ -21,7 +21,7 @@ class BuilderStreamTest {
     func testStreamingMatchesInMemoryBytes(): Unit {
         let dir = "/tmp/badger_builder_stream"
         if (exists(Path(dir))) { remove(Path(dir), recursive: true) }
-        Directory.create(dir)
+        Directory.create(dir, recursive: true)
         let path = dir + "/stream.sst"
 
         // 1) 普通构建
