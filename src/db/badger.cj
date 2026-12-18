@@ -29,6 +29,16 @@ private let TxnKey: Array<Byte> = [0x21, 0x62, 0x61, 0x64, 0x67, 0x65, 0x72, 0x2
 private let MaxKeySize: Int64 = 65000
 private let MaxValueSize: UInt64 = (1u64 << 30) - 1
 
+@When[os == "Windows"]
+private func isWindowsPlatform(): Bool {
+    true
+}
+
+@When[os != "Windows"]
+private func isWindowsPlatform(): Bool {
+    false
+}
+
 public class Badger <: VLogGCDB {
     private let opt: Config
     private let manifest: Manifest
@@ -203,8 +213,11 @@ public class Badger <: VLogGCDB {
         } else {
             None
         }
+        // Windows 上 mmap-cj 的句柄 share=0：只读打开的多个实例不能同时映射同一 SST，
+        // 只读时退化为整表读入（内存换共享只读能力）；多进程写者由目录锁拦住。
+        let effectiveMmapSSTable = if (opt.ReadOnly && isWindowsPlatform()) { false } else { opt.MmapSSTable }
         let lc = LevelsController(manifest: manifest, dir: opt.Dir, inMemory: opt.InMemory,
-            mmapSSTable: opt.MmapSSTable, blockCache: blockCache, cleanupStale: !opt.ReadOnly)
+            mmapSSTable: effectiveMmapSSTable, blockCache: blockCache, cleanupStale: !opt.ReadOnly)
         
         // 回收已有的 WAL 文件（.mem 文件）
         var immTables = ArrayList<MemTable>()
@@ -293,7 +306,7 @@ public class Badger <: VLogGCDB {
         } else {
             // Config.MmapVLog 控制段写路径（mmap 稀疏预分配 vs 无缓冲 File.write）
             var vlogOpt = VLogOptions()
-            vlogOpt.useMmap = opt.MmapVLog
+            vlogOpt.useMmap = if (opt.ReadOnly && isWindowsPlatform()) { false } else { opt.MmapVLog }
             // VLog 段容量：Config 是 UInt64，VLogOptions 是 UInt32（>4GB 段按上限截断）
             vlogOpt.maxFileSize = if (opt.VLogFileSize > UInt64(UInt32.Max)) {
                 UInt32.Max

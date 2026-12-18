@@ -138,6 +138,7 @@ protected class DirLock {
             let lockPath = dir + "/LOCK"
             let path16 = wrapUtf16(lockPath)
             var handle = CPointer<Unit>()
+            var createErr: UInt32 = 0
             unsafe {
                 let pathHandle = acquireArrayRawData(path16)
                 // OPEN_ALWAYS：只读时若 LOCK 缺失会创建 0 字节元数据文件（设计文档 §5.4 例外）
@@ -145,11 +146,14 @@ protected class DirLock {
                     W_GENERIC_READ | W_GENERIC_WRITE,
                     W_FILE_SHARE_READ | W_FILE_SHARE_WRITE,
                     CPointer<Unit>(), W_OPEN_ALWAYS, W_FILE_ATTRIBUTE_NORMAL, CPointer<Unit>())
+                // GetLastError 必须紧跟 API 调用后读取：releaseArrayRawData/println 等可能覆盖它
+                if (handle.isNull()) {
+                    createErr = GetLastError()
+                }
                 releaseArrayRawData(pathHandle)
             }
             if (handle.isNull()) {
-                let err = unsafe { GetLastError() }
-                throw BadgerException.ioError("cannot open lock file '${lockPath}' (winerr=${err})")
+                throw BadgerException.ioError("cannot open lock file '${lockPath}' (winerr=${createErr})")
             }
             let flags = W_LOCKFILE_FAIL_IMMEDIATELY |
                 (if (readOnly) { 0u32 } else { W_LOCKFILE_EXCLUSIVE_LOCK })
@@ -158,18 +162,21 @@ protected class DirLock {
             ovItem.offsetHigh = 0
             let ov = Array<DirLockOverlapped>(1, repeat: ovItem)
             var lockRet: Int32 = 0
+            var lockErr: UInt32 = 0
             unsafe {
                 let ovHandle = acquireArrayRawData(ov)
                 lockRet = LockFileEx(handle, flags, 0, 1, 0, ovHandle.pointer)
+                if (lockRet == 0) {
+                    lockErr = GetLastError()
+                }
                 releaseArrayRawData(ovHandle)
             }
             if (lockRet == 0) {
-                let err = unsafe { GetLastError() }
                 unsafe { CloseHandle(handle) }
-                if (err == W_ERROR_LOCK_VIOLATION) {
+                if (lockErr == W_ERROR_LOCK_VIOLATION) {
                     throw BadgerException.directoryLocked(dir, readDirLockInfo(dir))
                 }
-                throw BadgerException.ioError("LockFileEx failed on '${lockPath}' (winerr=${err})")
+                throw BadgerException.ioError("LockFileEx failed on '${lockPath}' (winerr=${lockErr})")
             }
             if (!readOnly) {
                 writeDirLockInfo(dir)
