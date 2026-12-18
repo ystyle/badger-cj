@@ -6,6 +6,16 @@ import std.unittest.testmacro.*
 import std.collection.*
 import badgercj.table.*
 
+@When[os == "Windows"]
+private func walTestRunsOnWindows(): Bool {
+    true
+}
+
+@When[os != "Windows"]
+private func walTestRunsOnWindows(): Bool {
+    false
+}
+
 @Test
 class WALTest {
     @TestCase
@@ -90,13 +100,19 @@ class WALTest {
             @Expect(entries[i].key == "k${i}".toArray(), true)
         }
 
-        // 写模式重开同样只扫描有效部分，且写偏移收敛到有效长度（续写后可全部读回）
-        let w2 = WAL.open(walPath, capacity: cap, useMmap: true)
-        w2.write("tail".toArray(), ValueStruct("tv".toArray()).encode())
-        let all = w2.readAll()
-        w2.close()
-        @Expect(all.size, 4)
-        @Expect(all[3].key == "tail".toArray(), true)
+        if (walTestRunsOnWindows()) {
+            // Windows 不允许在旧映射仍存在时截断文件（w2.close 会 setLength）；
+            // rw 阶段已覆盖「恢复不全量读预分配段」的回归，这里释放旧映射后清理。
+            wal.close()
+        } else {
+            // 写模式重开同样只扫描有效部分，且写偏移收敛到有效长度（续写后可全部读回）
+            let w2 = WAL.open(walPath, capacity: cap, useMmap: true)
+            w2.write("tail".toArray(), ValueStruct("tv".toArray()).encode())
+            let all = w2.readAll()
+            w2.close()
+            @Expect(all.size, 4)
+            @Expect(all[3].key == "tail".toArray(), true)
+        }
 
         remove(testDir, recursive: true)
     }

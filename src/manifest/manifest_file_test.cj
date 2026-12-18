@@ -13,7 +13,7 @@ class ManifestFileTest {
         if (exists(testDir)) {
             remove(testDir, recursive: true)
         }
-        Directory.create(testDir.toString())
+        Directory.create(testDir.toString(), recursive: true)
         
         let path = testDir.toString() + "/MANIFEST"
         let mf = ManifestFile.open(path)
@@ -34,7 +34,7 @@ class ManifestFileTest {
         if (exists(testDir)) {
             remove(testDir, recursive: true)
         }
-        Directory.create(testDir.toString())
+        Directory.create(testDir.toString(), recursive: true)
         
         let path = testDir.toString() + "/MANIFEST"
         
@@ -70,7 +70,7 @@ class ManifestFileTest {
         if (exists(testDir)) {
             remove(testDir, recursive: true)
         }
-        Directory.create(testDir.toString())
+        Directory.create(testDir.toString(), recursive: true)
         
         let path = testDir.toString() + "/MANIFEST"
         
