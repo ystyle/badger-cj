@@ -93,6 +93,7 @@ class FlushPersistRegressionTest {
         // manifest 恢复。
         db1.awaitFlusherIdle()
         db1.flushWAL()
+        testCrashSnapshotAndClose(dir, db1)
 
         let db2 = Badger.open(opt)
         var found = 0
@@ -161,4 +162,3 @@ private func flushReproCloseRoundtrip(dirBase: String, useIoUring: Bool): Unit {
     db2.close()
     cleanupDir(dir)
 }
-

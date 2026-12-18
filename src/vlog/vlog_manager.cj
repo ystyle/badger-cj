@@ -31,6 +31,7 @@ protected class VLogManager {
     private let opt: VLogOptions
     private let lock: Mutex
     private let inMemory: Bool
+    private let readOnly: Bool
     
     private var files: HashMap<UInt32, VLogFile>
     private var maxFid: UInt32
@@ -48,6 +49,7 @@ protected class VLogManager {
         this.opt = VLogOptions()
         this.lock = Mutex()
         this.inMemory = true
+        this.readOnly = false
         this.files = HashMap<UInt32, VLogFile>()
         this.maxFid = 0
         this.offset = 0
@@ -61,11 +63,12 @@ protected class VLogManager {
         this.files[0] = this.currentFile
     }
     
-    public init(dir: Path, opt!: VLogOptions = VLogOptions()) {
+    public init(dir: Path, opt!: VLogOptions = VLogOptions(), readOnly!: Bool = false) {
         this.dir = dir
         this.opt = opt
         this.lock = Mutex()
         this.inMemory = false
+        this.readOnly = readOnly
         this.files = HashMap<UInt32, VLogFile>()
         this.maxFid = 0
         this.offset = 0
@@ -79,13 +82,22 @@ protected class VLogManager {
         // 且换段会回到已存在的 fid 把旧段覆盖掉。
         let segments = VLogManager.listSegments(dir)
         if (segments.isEmpty()) {
-            let newFile = VLogFile.create(dir.join("0.vlog"), 0, opt.maxFileSize, opt.useMmap)
-            this.currentFile = newFile
-            this.files[0] = newFile
+            if (readOnly) {
+                // 只读且没有 vlog 段：不创建 0.vlog；读取缺失段仍按 "VLog file not found" 报错
+                this.currentFile = VLogFile.memory(0)
+            } else {
+                let newFile = VLogFile.create(dir.join("0.vlog"), 0, opt.maxFileSize, opt.useMmap)
+                this.currentFile = newFile
+                this.files[0] = newFile
+            }
         } else {
             var last: ?VLogFile = None
             for ((fid, path) in segments) {
-                let f = VLogFile.open(path, fid, opt.maxFileSize, opt.useMmap)
+                let f = if (readOnly) {
+                    VLogFile.openReadOnly(path, fid, opt.maxFileSize, opt.useMmap)
+                } else {
+                    VLogFile.open(path, fid, opt.maxFileSize, opt.useMmap)
+                }
                 this.files[fid] = f
                 this.maxFid = fid
                 last = Some(f)
@@ -149,6 +161,9 @@ protected class VLogManager {
     }
     
     public func write(entry: LogEntry): ValuePointer {
+        if (readOnly) {
+            throw Exception("VLogManager is opened read-only")
+        }
         synchronized (lock) {
             if (UInt64(currentFile.size()) >= UInt64(opt.maxFileSize)) {
                 rotateSegment(0)
@@ -208,6 +223,9 @@ protected class VLogManager {
     }
     
     public func sync(): Unit {
+        if (readOnly) {
+            return
+        }
         synchronized (lock) {
             for ((_, file) in files) {
                 file.sync()
@@ -306,6 +324,9 @@ protected class VLogManager {
     
     /** 标记段为「已重写、待删除」：pickLog 不再选中它，等活跃迭代器归零后真正删除。 */
     public func markPendingDelete(fid: UInt32): Unit {
+        if (readOnly) {
+            return
+        }
         synchronized (lock) {
             if (!pendingDelete.contains(fid)) {
                 pendingDelete.add(fid)
@@ -315,6 +336,9 @@ protected class VLogManager {
     
     /** 删除一个已被重写的段（调用方保证无活跃迭代器）。 */
     public func deleteFile(fid: UInt32): Bool {
+        if (readOnly) {
+            return false
+        }
         var fileOpt: ?VLogFile = None
         synchronized (lock) {
             if (files.contains(fid) && fid != currentFile.fid) {
@@ -353,6 +377,9 @@ protected class VLogManager {
     
     /** 跑一轮 GC；返回被重写的段 fid（调用方负责在无活跃迭代器后调用 deleteFile）。 */
     public func runGCEx(discardRatio: Float64): ?UInt32 {
+        if (readOnly) {
+            return None
+        }
         let fidOpt = pickLog(discardRatio)
         if (let Some(fid) <- fidOpt) {
             if (rewrite(fid)) {
@@ -368,11 +395,17 @@ protected class VLogManager {
     }
     
     public func addDiscard(fid: UInt32, size: Int64): Unit {
+        if (readOnly) {
+            return
+        }
         discardStats.update(fid, size)
     }
     
     /** compaction 丢弃旧版本后，按 fid 批量累计垃圾字节（一次落盘）。 */
     public func updateDiscardStats(updates: HashMap<UInt32, Int64>): Unit {
+        if (readOnly) {
+            return
+        }
         discardStats.updateBatch(updates)
     }
     
@@ -415,9 +448,11 @@ public class VLogFile {
     private let useMmap: Bool
     private let buf: ArrayList<Byte>
     private let inMemory: Bool
+    private let readOnly: Bool
     
     private init(fid: UInt32, path: Path, file: ?File, mmap: ?MmapFile, writeOffset: UInt32,
-        maxFileSize: UInt32, useMmap: Bool, buf: ArrayList<Byte>, inMemory: Bool) {
+        maxFileSize: UInt32, useMmap: Bool, buf: ArrayList<Byte>, inMemory: Bool,
+        readOnly!: Bool = false) {
         this.fid = fid
         this.path = path
         this.file = file
@@ -427,6 +462,7 @@ public class VLogFile {
         this.useMmap = useMmap
         this.buf = buf
         this.inMemory = inMemory
+        this.readOnly = readOnly
     }
     
     public static func memory(fid: UInt32): VLogFile {
@@ -479,6 +515,26 @@ public class VLogFile {
     }
 
     /**
+     * 只读打开已有段：只读文件句柄 + 只读映射（映射大小取实际文件长度，不按 maxFileSize
+     * 映射稀疏预分配空间）；close 只释放资源，不 sync、不 setLength 截断。
+     */
+    public static func openReadOnly(path: Path, fid: UInt32, maxFileSize: UInt32, useMmap: Bool): VLogFile {
+        let f = File(path, Read)
+        let physicalLen = f.length
+        var valid: UInt32 = 0
+        if (physicalLen > 0) {
+            valid = VLogFile.scanValidLength(f, physicalLen)
+        }
+        if (useMmap && physicalLen > 0) {
+            let m = MmapFile(path.toString(), physicalLen, readOnly: true)
+            return VLogFile(fid, path, Some(f), Some(m), valid, maxFileSize, true,
+                ArrayList<Byte>(), false, readOnly: true)
+        }
+        return VLogFile(fid, path, Some(f), Option<MmapFile>.None, valid, maxFileSize, false,
+            ArrayList<Byte>(), false, readOnly: true)
+    }
+
+    /**
      * 流式扫描，返回最后一个完整条目结束处的偏移；遇到解码失败即停（尾部截断语义）。
      *
      * **不能把整段读进内存**：段按 maxFileSize 稀疏预分配（默认 1GB），整体读入会 OOM。
@@ -522,6 +578,9 @@ public class VLogFile {
     }
     
     public func write(entry: LogEntry): UInt32 {
+        if (readOnly) {
+            throw Exception("VLogFile is opened read-only")
+        }
         let encoded = entry.encode()
         
         if (!inMemory) {
@@ -588,6 +647,17 @@ public class VLogFile {
     
     public func close(): Unit {
         if (!inMemory) {
+            if (readOnly) {
+                if (let Some(m) <- mmap) {
+                    m.close()
+                    mmap = None
+                }
+                if (let Some(f) <- file) {
+                    f.close()
+                    file = None
+                }
+                return
+            }
             if (let Some(m) <- mmap) {
                 m.sync()
                 m.close()
@@ -605,6 +675,9 @@ public class VLogFile {
     }
     
     public func sync(): Unit {
+        if (readOnly) {
+            return
+        }
         if (!inMemory) {
             if (let Some(m) <- mmap) {
                 m.sync()

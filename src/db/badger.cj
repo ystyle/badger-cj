@@ -90,6 +90,8 @@ public class Badger <: VLogGCDB {
     // —— Merge Operator（对齐 go merge.go）：close 时统一停掉后台折叠线程 ——
     private let mergeOps: ArrayList<MergeOperator> = ArrayList<MergeOperator>()
     private let mergeOpsLock: Mutex = Mutex()
+    // 非 InMemory 模式持有的目录锁（打开失败时由 open 释放；close 最后释放）
+    private let dirLock: ?DirLock
     
     protected init(
         opt: Config,
@@ -98,7 +100,8 @@ public class Badger <: VLogGCDB {
         manifestFile: ManifestFile,
         lc: LevelsController,
         vlog: VLogManager,
-        blockCache: ?BlockCache
+        blockCache: ?BlockCache,
+        dirLock!: ?DirLock = None
     ) {
         this.opt = opt
         this.mt = mt
@@ -117,6 +120,7 @@ public class Badger <: VLogGCDB {
         this.nextFileID = AtomicUInt64(manifest.nextFileID)
         this.oracle = Oracle(isManaged: opt.ManagedTxns, detectConflicts: opt.DetectConflicts)
         this.vlog = vlog
+        this.dirLock = dirLock
         this.writeCh = CloseableBlockingQueue<WriteRequest>(10000)
         this.running = AtomicBool(false)
         this.flushFut = None
@@ -153,21 +157,40 @@ public class Badger <: VLogGCDB {
         if (opt.InMemory && opt.Dir != "") {
             throw BadgerException.invalidConfig("Cannot use InMemory mode with Dir set")
         }
-        
-        // 创建目录（非 InMemory 模式）
-        if (!opt.InMemory && !exists(Path(opt.Dir))) {
-            Directory.create(Path(opt.Dir), recursive: true)
+        if (opt.InMemory && opt.ReadOnly) {
+            throw BadgerException.invalidConfig("Cannot use ReadOnly mode with InMemory")
         }
         
+        // 目录：读写模式不存在则创建；只读模式要求已存在（不创建）
+        if (!opt.InMemory) {
+            if (opt.ReadOnly) {
+                if (opt.Dir == "" || !exists(Path(opt.Dir))) {
+                    throw BadgerException.ioError(
+                        "cannot open read-only database: directory does not exist: ${opt.Dir}")
+                }
+            } else if (!exists(Path(opt.Dir))) {
+                Directory.create(Path(opt.Dir), recursive: true)
+            }
+        }
+        
+        // 目录锁：在任何数据文件读写之前拿到；读写 EX、只读 SH；失败即报错
+        var dirLock: ?DirLock = None
+        if (!opt.InMemory) {
+            dirLock = Some(DirLock.acquire(opt.Dir, opt.ReadOnly))
+        }
+        var openCompleted = false
+        try {
         // 格式基线：缺失 = v1.6.x（format 1）并补写；更高版本/未知 feature 拒绝打开
         if (!opt.InMemory) {
-            ensureFormat(opt.Dir)
+            ensureFormat(opt.Dir, writeIfMissing: !opt.ReadOnly)
         }
         
         // MANIFEST
         var manifestFile: ManifestFile
         if (opt.InMemory) {
             manifestFile = ManifestFile.memory()
+        } else if (opt.ReadOnly) {
+            manifestFile = ManifestFile.openReadOnly(manifestPath(opt.Dir))
         } else {
             manifestFile = ManifestFile.open(manifestPath(opt.Dir))
         }
@@ -181,7 +204,7 @@ public class Badger <: VLogGCDB {
             None
         }
         let lc = LevelsController(manifest: manifest, dir: opt.Dir, inMemory: opt.InMemory,
-            mmapSSTable: opt.MmapSSTable, blockCache: blockCache)
+            mmapSSTable: opt.MmapSSTable, blockCache: blockCache, cleanupStale: !opt.ReadOnly)
         
         // 回收已有的 WAL 文件（.mem 文件）
         var immTables = ArrayList<MemTable>()
@@ -210,13 +233,29 @@ public class Badger <: VLogGCDB {
                         // 探测失败按「有数据」处理：走 replay，慢一点也比误删强
                         println("[badger] inspect leftover WAL failed, replay instead: ${memPath}: ${e.message}")
                     }
-                    if (emptyOnDisk) {
+                    if (emptyOnDisk && !opt.ReadOnly) {
                         // 回收失败不阻塞开库（最坏退化成旧行为的「文件留着」，下次再收）
                         try {
                             WAL.deleteSegmentFiles(memPath)
                         } catch (e: Exception) {
                             println("[badger] remove empty WAL failed (ignored): ${memPath}: ${e.message}")
                         }
+                        continue
+                    }
+                    if (opt.ReadOnly) {
+                        // 只读：不删空 WAL；重放到内存后留在 imm（不 flush）；空重放表跳过
+                        if (emptyOnDisk) {
+                            continue
+                        }
+                        let replayMt = MemTable(opt, memFid, true, walMode: MemWALMode.MemWALReadOnlyReplay)
+                        if (replayMt.isEmpty()) {
+                            continue
+                        }
+                        let mtVersion = replayMt.getMaxVersion()
+                        if (mtVersion > maxVersion) {
+                            maxVersion = mtVersion
+                        }
+                        immTables.add(replayMt)
                         continue
                     }
                     let replayMt = MemTable(opt, memFid, true)
@@ -240,7 +279,12 @@ public class Badger <: VLogGCDB {
         } else {
             Int64(manifest.nextFileID)
         }
-        let mt = MemTable(opt, fid, !opt.InMemory, arenaBytes: Badger.initialArenaBytes(opt))
+        let mt = if (opt.ReadOnly) {
+            MemTable(opt, fid, false, arenaBytes: Badger.initialArenaBytes(opt),
+                walMode: MemWALMode.MemWALDisabled)
+        } else {
+            MemTable(opt, fid, !opt.InMemory, arenaBytes: Badger.initialArenaBytes(opt))
+        }
         
         // VLog（InMemory 模式不需要）
         var vlog: VLogManager
@@ -258,13 +302,15 @@ public class Badger <: VLogGCDB {
             } else {
                 UInt32(opt.VLogFileSize)
             }
-            vlog = VLogManager(Path(opt.Dir), opt: vlogOpt)
+            vlog = VLogManager(Path(opt.Dir), opt: vlogOpt, readOnly: opt.ReadOnly)
         }
-        let db = Badger(opt, mt, manifest, manifestFile, lc, vlog, blockCache)
+        let db = Badger(opt, mt, manifest, manifestFile, lc, vlog, blockCache, dirLock: dirLock)
         // 当前 memtable 已占用 fid（未走 reserve），把文件序列推进到该 fid 之后——
         // 否则首次 flush 会 reserve 到同一 id，新 memtable 的 WAL 被 flush 旧表的
         // decrRef 误删（崩溃窗口丢未 flush 数据）。
-        db.seedFileIDAfter(fid)
+        if (!opt.ReadOnly) {
+            db.seedFileIDAfter(fid)
+        }
         
         // 添加 replay 的 imm tables
         for (immMt in immTables) {
@@ -272,7 +318,7 @@ public class Badger <: VLogGCDB {
             db.immCount.fetchAdd(1)
         }
         
-        if (!opt.InMemory) {
+        if (!opt.InMemory && !opt.ReadOnly) {
             vlog.setDB(db, discardChecker: { key, vs => discardEntry(key, vs) })
         }
         
@@ -294,16 +340,20 @@ public class Badger <: VLogGCDB {
         // imm（崩溃前已切出但未落盘的 memtable）立即 flush 落盘，数据不再悬在内存
         // 等 close。失败则 open 抛错（表保留在 imm、WAL 未删，重开重放可重试），
         // 不留半落盘状态。此阶段 flusher 尚未启动，走同步 flush 路径。
-        while (!db.imm.isEmpty()) {
-            db.flushMemTableSync(db.imm[0])
+        if (!opt.ReadOnly) {
+            while (!db.imm.isEmpty()) {
+                db.flushMemTableSync(db.imm[0])
+            }
         }
         
         db.running = AtomicBool(true)
-        db.pipeline = Some(WritePipeline({ reqs => db.writeRequests(reqs) }, queueSize: 1000))
-        let fut = spawn { db.flushLoop() }
-        db.flushFut = Some(fut)
-        db.startCompactor()
-        db.startFlusher()
+        if (!opt.ReadOnly) {
+            db.pipeline = Some(WritePipeline({ reqs => db.writeRequests(reqs) }, queueSize: 1000))
+            let fut = spawn { db.flushLoop() }
+            db.flushFut = Some(fut)
+            db.startCompactor()
+            db.startFlusher()
+        }
         
         // 注册进程退出时自动关闭
         if (opt.AutoCloseOnExit) {
@@ -312,7 +362,15 @@ public class Badger <: VLogGCDB {
             }
         }
         
+        openCompleted = true
         return db
+        } finally {
+            if (!openCompleted) {
+                if (let Some(l) <- dirLock) {
+                    l.release()
+                }
+            }
+        }
     }
     
     public func close(): Unit {
@@ -323,6 +381,27 @@ public class Badger <: VLogGCDB {
         
         // 注销信号 handler（若注册过优雅退出），close 后信号不再触发 close
         cleanupSignalHandler()
+        
+        // 只读关闭：不 flush/不删 WAL/不清理 vlog；只释放映射、句柄，最后释放目录锁
+        if (opt.ReadOnly) {
+            lock.writeLock.lock()
+            try {
+                mt.closeWAL()
+                for (immMt in imm) {
+                    immMt.closeWAL()
+                }
+                imm.clear()
+                immCount.store(0)
+                vlog.close()
+                lc.closeTables()
+                oracle.stop()
+                manifestFile.close()
+            } finally {
+                lock.writeLock.unlock()
+                releaseDirLock()
+            }
+            return
+        }
         
         // 0. 停 MergeOperator 后台折叠线程：它们走正常提交路径，必须在关写通道前停
         stopMergeOperators()
@@ -404,6 +483,23 @@ public class Badger <: VLogGCDB {
             manifestFile.close()
         } finally {
             lock.writeLock.unlock()
+            releaseDirLock()
+        }
+    }
+
+    public func isReadOnly(): Bool {
+        opt.ReadOnly
+    }
+
+    private func ensureWritable(op: String): Unit {
+        if (opt.ReadOnly) {
+            throw BadgerException.readOnlyDB(op)
+        }
+    }
+
+    private func releaseDirLock(): Unit {
+        if (let Some(l) <- dirLock) {
+            l.release()
         }
     }
     
@@ -736,6 +832,7 @@ public class Badger <: VLogGCDB {
     }
     
     public func batchSet(entries: ArrayList<Entry>): Unit {
+        ensureWritable("batchSet")
         if (entries.isEmpty()) {
             return
         }
@@ -758,6 +855,7 @@ public class Badger <: VLogGCDB {
     // 批量异步写入：callback 收到 ?String——None 表示成功，Some(msg) 表示写入失败原因。
     // 失败必报（评审 P1-2）：错误经 callback 上报而非静默；未提供 callback 时日志兜底。
     public func batchSetAsync(entries: ArrayList<Entry>, callback!: ?((?String) -> Unit) = None): Unit {
+        ensureWritable("batchSetAsync")
         if (entries.isEmpty()) {
             return
         }
@@ -809,6 +907,7 @@ public class Badger <: VLogGCDB {
     
     /** 创建用户侧批量写入对象（自动按单事务上限切分；见 WriteBatch 文档）。 */
     public func newWriteBatch(): WriteBatch {
+        ensureWritable("newWriteBatch")
         if (oracle.managed()) {
             throw BadgerException.invalidConfig(
                 "newWriteBatch is not allowed for managed DB; use newWriteBatchAt(commitTs)")
@@ -822,6 +921,7 @@ public class Badger <: VLogGCDB {
      */
     public func getMergeOperator(key: Array<Byte>, f: MergeFunc,
                                  interval!: Duration = Duration.second): MergeOperator {
+        ensureWritable("getMergeOperator")
         let op = MergeOperator(this, key, f, interval)
         registerMergeOperator(op)
         spawn {
@@ -870,6 +970,7 @@ public class Badger <: VLogGCDB {
     }
     
     public func flushMemTable(): Unit {
+        ensureWritable("flushMemTable")
         // 同步语义（对齐 badger-go / 旧 flushMemTableInternal）：返回时当前 memtable
         // 已落盘（含 MANIFEST + imm 出队，数据不再悬在内存）。实现 = 写锁内轮换入队
         // → 锁外交给 flusher → 等待该表完成标志（flusher 串行 FIFO，本表完成时队列
@@ -950,6 +1051,9 @@ public class Badger <: VLogGCDB {
     
     /** managed 专用：以指定 readTs 开事务（对齐 go NewTransactionAt）。 */
     public func newTransactionAt(readTs: UInt64, update!: Bool = true): Transaction {
+        if (opt.ReadOnly && update) {
+            throw BadgerException.readOnlyDB("newTransactionAt(update=true)")
+        }
         if (!oracle.managed()) {
             throw BadgerException.invalidConfig("newTransactionAt is only allowed for managed DB")
         }
@@ -958,6 +1062,7 @@ public class Badger <: VLogGCDB {
     
     /** managed 专用：设置 discard 水位（<= ts 的旧版本可被 compaction 丢弃）。 */
     public func setDiscardTs(ts: UInt64): Unit {
+        ensureWritable("setDiscardTs")
         oracle.setDiscardTs(ts)
     }
     
@@ -966,6 +1071,7 @@ public class Badger <: VLogGCDB {
      * 序列值直接存在传入的 key 上（大端 uint64 租约）。
      */
     public func getSequence(key: Array<Byte>, bandwidth: UInt64): Sequence {
+        ensureWritable("getSequence")
         if (oracle.managed()) {
             throw BadgerException.invalidConfig("Cannot use getSequence with managed DB")
         }
@@ -982,6 +1088,7 @@ public class Badger <: VLogGCDB {
     
     /** managed 专用：创建以 commitTs 提交的 WriteBatch（对齐 go NewWriteBatchAt）。 */
     public func newWriteBatchAt(commitTs: UInt64): WriteBatch {
+        ensureWritable("newWriteBatchAt")
         if (!oracle.managed()) {
             throw BadgerException.invalidConfig("newWriteBatchAt is only allowed for managed DB")
         }
@@ -989,6 +1096,9 @@ public class Badger <: VLogGCDB {
     }
     
     public func newTransaction(update!: Bool = true): Transaction {
+        if (opt.ReadOnly && update) {
+            throw BadgerException.readOnlyDB("newTransaction(update=true)")
+        }
         Transaction(this, update: update)
     }
     
@@ -1586,6 +1696,7 @@ public class Badger <: VLogGCDB {
     }
     
     public func runVLogGC(discardRatio: Float64): Bool {
+        ensureWritable("runVLogGC")
         // InMemory 模式不需要 VLog GC
         if (opt.InMemory) {
             return false
@@ -1634,6 +1745,7 @@ public class Badger <: VLogGCDB {
     
     /** GC 把活值写回数据库：走正常提交路径（大值重新落 vlog 段并更新指针）。 */
     public func rewriteBatch(entries: ArrayList<(Array<Byte>, Array<Byte>, Byte, UInt64)>): Unit {
+        ensureWritable("rewriteBatch")
         if (entries.isEmpty()) {
             return
         }
@@ -1645,6 +1757,7 @@ public class Badger <: VLogGCDB {
     }
     
     public func compact(): Unit {
+        ensureWritable("compact")
         // InMemory 模式不需要 Compaction
         if (opt.InMemory) {
             return
@@ -1711,6 +1824,7 @@ public class Badger <: VLogGCDB {
     }
     
     public func setRaw(key: Array<Byte>, value: Array<Byte>, meta: Byte, version: UInt64, expiresAt: UInt64): Unit {
+        ensureWritable("setRaw")
         let keyWithTs = keyWithTs(key, version)
         let vs = ValueStruct(value, meta: meta, version: version, expiresAt: expiresAt)
         mt.put(keyWithTs, vs)
@@ -1723,6 +1837,7 @@ public class Badger <: VLogGCDB {
     }
     
     public func sync(): Unit {
+        ensureWritable("sync")
         lock.readLock.lock()
         try {
             mt.flushWAL()
@@ -1990,6 +2105,7 @@ public class Badger <: VLogGCDB {
     }
     
     public func Restore(reader: InputStream): Unit {
+        ensureWritable("Restore")
         let backupReader = BackupReader(this, reader)
         backupReader.restore()
     }

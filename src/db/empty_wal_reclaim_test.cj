@@ -178,6 +178,7 @@ class EmptyWalReclaimTest {
         db1.flushWAL()
         @Assert(testCountFilesWithSuffix(dir, ".mem") == 1, true)
         @Assert(testCountFilesWithSuffix(dir, ".sst") == 0, true)
+        testCrashSnapshotAndClose(dir, db1)
 
         let db2 = Badger.open(opt)
         match (db2.get("k2".toArray())) {

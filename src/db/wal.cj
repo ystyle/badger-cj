@@ -39,8 +39,9 @@ public class WAL {
     /** 当前段序号：0 = 主段 `<path>`，N = `<path>.N` */
     private var segIndex: Int64
     private let lock: Mutex
+    private let readOnly: Bool
 
-    private init(path: String, capacity: Int64) {
+    private init(path: String, capacity: Int64, readOnly!: Bool = false) {
         this.pathStr = path
         this.capacity = capacity
         this.mmap = None
@@ -49,6 +50,7 @@ public class WAL {
         this.writeOffset = 0
         this.segIndex = 0
         this.lock = Mutex()
+        this.readOnly = readOnly
     }
 
     // ---------------- 段管理 ----------------
@@ -67,11 +69,9 @@ public class WAL {
      */
     private static func scanSegments(base: String): ArrayList<Int64> {
         let result = ArrayList<Int64>()
-        if (!exists(Path(base))) {
-            return result
-        }
-        result.add(0)
-        var i: Int64 = 1
+        // 主段 `.mem` 可能不存在（例如只读恢复时主段已被移除、只剩 `.1` 等历史段）；
+        // 从 0（或从 1）起按序收集存在的段，遇到第一个空缺停止。
+        var i: Int64 = if (exists(Path(base))) { 0 } else { 1 }
         while (exists(Path(segmentPath(base, i)))) {
             result.add(i)
             i += 1
@@ -135,6 +135,9 @@ public class WAL {
      * @param minSize 新段至少需要容纳的字节数（单条记录超过 capacity 时按此扩展）
      */
     private func rotate(minSize: Int64): Unit {
+        if (readOnly) {
+            throw Exception("WAL is opened read-only")
+        }
         sealCurrentSegment()
         segIndex += 1
         openMmapSegment(segmentPath(pathStr, segIndex), minSize)
@@ -188,33 +191,17 @@ public class WAL {
      * mmap 模式下映射长度取**实际文件长度**，避免映射超出文件末尾导致访问越界。
      */
     public static func openForRead(path: String, useMmap!: Bool = true): WAL {
-        let wal = WAL(path, 0)
-        let p = Path(path)
-        if (useMmap && exists(p)) {
-            let segs = scanSegments(path)
-            if (!segs.isEmpty()) {
-                wal.segIndex = segs[segs.size - 1]
-                let lastPath = segmentPath(path, wal.segIndex)
-                let f = File(Path(lastPath), Read)
-                let len = f.length
-                f.close()
-                if (len > 0) {
-                    wal.mmap = Some(MmapFile(lastPath, len, readOnly: true))
-                    wal.writeOffset = len
-                    return wal
-                }
-            }
-            return wal
-        }
-        let f = File(p, Read)
-        wal.file = Some(f)
-        wal.writeOffset = f.length
-        return wal
+        // 只读恢复：不创建、不映射、不保留可写句柄；readAll 时按段只读映射实际长度。
+        // 这样 close 天然无副作用（不 seal/不截断），也避免长期持有预分配段的映射。
+        WAL(path, 0, readOnly: true)
     }
 
     // ---------------- 写 ----------------
 
     public func write(key: Array<Byte>, valueEncoded: Array<Byte>): Unit {
+        if (readOnly) {
+            throw Exception("WAL is opened read-only")
+        }
         let entry = LogEntry(key, valueEncoded)
         let encoded = entry.encode()
         let need = Int64(encoded.size)
@@ -250,6 +237,9 @@ public class WAL {
      * 不用 `ArrayList<Byte>` 逐字节追加（旧实现每字节约一次容器写入，是写路径的瓶颈）。
      */
     public func writeBatch(keys: ArrayList<Array<Byte>>, values: ArrayList<Array<Byte>>): Unit {
+        if (readOnly) {
+            throw Exception("WAL is opened read-only")
+        }
         if (keys.size == 0) {
             return
         }
@@ -335,6 +325,9 @@ public class WAL {
      * 落盘缓冲。mmap 后端写即入映射、无用户态缓冲，此方法为空操作（语义保持，调用方无需分支）。
      */
     public func flush(): Unit {
+        if (readOnly) {
+            return
+        }
         if (mmap.isSome()) {
             return
         }
@@ -353,6 +346,9 @@ public class WAL {
      * （v1.x 语义：仅交给内核，不做 fsync）。
      */
     public func sync(): Unit {
+        if (readOnly) {
+            return
+        }
         lock.lock()
         try {
             if (let Some(m) <- mmap) {
@@ -423,6 +419,16 @@ public class WAL {
 
         try {
             let entries = ArrayList<LogEntry>()
+
+            if (readOnly) {
+                // 只读恢复：逐段按只读映射读取有效长度（含多段、主段 0 字节而数据在 `.1`）。
+                // 段内顺序追加，段间保持写入先后；坏尾按既有语义截断。
+                for (i in scanSegments(pathStr)) {
+                    let (parsed, _) = decodeSegment(segmentPath(pathStr, i), Option<MmapFile>.None, false)
+                    entries.add(all: parsed)
+                }
+                return entries
+            }
 
             if (mmap.isSome()) {
                 // 逐段按序拼接：段内顺序追加，段间保持写入先后
@@ -669,6 +675,9 @@ public class WAL {
      * 截断必须在 munmap 之后，否则已解除的映射区再被访问会 SIGBUS。
      */
     public func close(): Unit {
+        if (readOnly) {
+            return
+        }
         lock.lock()
 
         try {
@@ -691,6 +700,9 @@ public class WAL {
     }
 
     public func delete(): Unit {
+        if (readOnly) {
+            return
+        }
         lock.lock()
 
         try {

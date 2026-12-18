@@ -253,6 +253,7 @@ class BackupTest {
         
         let restoreFile = File(backupPath, OpenMode.Read)
         db2.Restore(restoreFile)
+        testCrashSnapshotAndClose(testDir, db2)
         
         // 验证数据存在
         let v1 = db2.view { txn => txn.get("wal_key1".toArray()) }

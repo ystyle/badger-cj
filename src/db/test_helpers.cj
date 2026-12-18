@@ -71,3 +71,64 @@ public func testDirFileSnapshot(dir: String): String {
     result += "]"
     result
 }
+
+// —— 崩溃模拟辅助（目录锁落地后）——
+//
+// 目录锁禁止"同一目录开两个 Badger"（包含模拟崩溃的测试）。真实的 kill -9 场景里，
+// 旧进程的锁随进程死亡由内核释放，磁盘上是当时的文件快照。测试里等价做法：
+// 在旧实例仍持有锁时把目录复制成快照 → 正常 close 旧实例（释放锁）→ 用快照覆盖原目录
+// → 再打开即等价于崩溃后重启。注意只适用于小目录（WAL/VLog 按实际文件读，大稀疏文件会很慢）。
+public func testCopyDir(src: String, dst: String): Unit {
+    if (exists(Path(dst))) {
+        remove(Path(dst), recursive: true)
+    }
+    Directory.create(Path(dst), recursive: true)
+    for (entry in Directory.readFrom(Path(src))) {
+        let sp = "${src}/${entry.name}"
+        let dp = "${dst}/${entry.name}"
+        if (entry.isDirectory()) {
+            testCopyDir(sp, dp)
+        } else if (entry.name.endsWith(".vlog")) {
+            // VLog 段按 maxFileSize（默认 1GB）稀疏预分配；测试里绝大多数值为空。
+            // 探首 64KB 全 0 = 没有任何有效条目 → 写成空文件（逻辑内容等价，避免整段读入 OOM）。
+            let f = File(Path(sp), Read)
+            let length = f.length
+            let probeLen = if (length > 64 * 1024) { 64 * 1024 } else { length }
+            var n: Int64 = 0
+            let probe = Array<Byte>(if (probeLen > 0) { probeLen } else { 1 }, repeat: 0)
+            if (probeLen > 0) {
+                n = f.read(probe)
+            }
+            f.close()
+            var nonZero = false
+            for (i in 0..n) {
+                if (probe[i] != 0) {
+                    nonZero = true
+                    break
+                }
+            }
+            if (nonZero) {
+                File.writeTo(Path(dp), File.readFrom(Path(sp)))
+            } else {
+                File.writeTo(Path(dp), Array<Byte>())
+            }
+        } else {
+            let data = File.readFrom(Path(sp))
+            File.writeTo(Path(dp), data)
+        }
+    }
+}
+
+public func testCrashSnapshotAndClose(dir: String, db: Badger): Unit {
+    let tmp = "${dir}_crash_snapshot"
+    if (exists(Path(tmp))) {
+        remove(Path(tmp), recursive: true)
+    }
+    testCopyDir(dir, tmp)
+    db.close()
+    if (exists(Path(dir))) {
+        remove(Path(dir), recursive: true)
+    }
+    testCopyDir(tmp, dir)
+    remove(Path(tmp), recursive: true)
+}

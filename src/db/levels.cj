@@ -17,14 +17,17 @@ protected class LevelsController {
     private let memoryTables: HashMap<UInt64, Array<Byte>>
     private let mmapSSTable: Bool
     private let blockCache: ?BlockCache
+    private let cleanupStale: Bool
     
     public init(manifest!: Manifest = Manifest(), dir!: String = "", inMemory!: Bool = false,
-        mmapSSTable!: Bool = true, blockCache!: ?BlockCache = None) {
+        mmapSSTable!: Bool = true, blockCache!: ?BlockCache = None,
+        cleanupStale!: Bool = true) {
         this.manifest = manifest
         this.dir = dir
         this.inMemory = inMemory
         this.mmapSSTable = mmapSSTable
         this.blockCache = blockCache
+        this.cleanupStale = cleanupStale
         this.nextFileID = manifest.nextFileID
         this.levels = ArrayList<LevelHandler>()
         this.cstatus = compactStatus(7)
@@ -124,7 +127,9 @@ protected class LevelsController {
         // 打开时回收孤儿 .sst：① 崩溃窗口里「已建表但 MANIFEST 未记录」；
         // ② 旧版本 compaction 只解映射、不 unlink 留下的旧表。只删 manifest 中
         // 不存在的数字命名文件，非标准命名一律不动。
-        cleanupStaleTables()
+        if (cleanupStale) {
+            cleanupStaleTables()
+        }
     }
     
     private func cleanupStaleTables(): Unit {

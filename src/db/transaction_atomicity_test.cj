@@ -69,6 +69,7 @@ class TransactionAtomicityTest {
             txn.set("complete_key".toArray(), "complete_value".toArray())
         })
         db1.flushWAL()
+        testCrashSnapshotAndClose(dir, db1)
         
         let walPath = "${dir}/1.mem"
         let wal = WAL.open(walPath)
@@ -101,6 +102,7 @@ class TransactionAtomicityTest {
             txn.set("txn_key1".toArray(), "txn_value1".toArray())
             txn.set("txn_key2".toArray(), "txn_value2".toArray())
         })
+        testCrashSnapshotAndClose(dir, db1)
         
         let db2 = Badger.open(opt)
         
@@ -126,6 +128,7 @@ class TransactionAtomicityTest {
         db.updateOrThrow({ txn =>
             txn.set("sync_key".toArray(), "sync_value".toArray())
         })
+        testCrashSnapshotAndClose(dir, db)
         
         let db2 = Badger.open(opt)
         

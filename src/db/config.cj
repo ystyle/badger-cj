@@ -13,6 +13,9 @@ public struct Config {
     public var BloomFalsePositive: Float64
     public var UseIoUring: Bool
     public var InMemory: Bool
+    // 只读打开（2.4）：不创建/修改任何数据文件，WAL 只在内存重放，写 API 全部拒绝。
+    // 需要数据目录已存在；InMemory 与 ReadOnly 不能同时为 true。
+    public var ReadOnly: Bool
     public var Compression: CompressionType
     public var AutoCloseOnExit: Bool
     public var SyncWrites: Bool
@@ -67,6 +70,7 @@ public struct Config {
         bloomFalsePositive!: Float64 = 0.01,
         useIoUring!: Bool = true,
         inMemory!: Bool = false,
+        readOnly!: Bool = false,
         compression!: CompressionType = CompressionType.None,
         autoCloseOnExit!: Bool = false,
         syncWrites!: Bool = false,
@@ -90,6 +94,7 @@ public struct Config {
         this.BloomFalsePositive = bloomFalsePositive
         this.UseIoUring = useIoUring
         this.InMemory = inMemory
+        this.ReadOnly = readOnly
         this.Compression = compression
         this.AutoCloseOnExit = autoCloseOnExit
         this.SyncWrites = syncWrites
@@ -177,6 +182,13 @@ public struct Config {
             conf.ValueThreshold = UInt64.Max
             conf.DisableWAL = true
         }
+        conf
+    }
+
+    /** 只读打开：不写数据目录，写 API 拒绝；与 InMemory 互斥。 */
+    public func withReadOnly(readOnly: Bool): Config {
+        var conf = this
+        conf.ReadOnly = readOnly
         conf
     }
     

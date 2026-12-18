@@ -10,6 +10,8 @@ public enum ErrorCode {
     | IOError
     | CorruptionError
     | InvalidConfig
+    | ReadOnlyDB
+    | DirectoryLocked
     
     public operator func ==(other: ErrorCode): Bool {
         match ((this, other)) {
@@ -22,6 +24,8 @@ public enum ErrorCode {
             case (IOError, IOError) => true
             case (CorruptionError, CorruptionError) => true
             case (InvalidConfig, InvalidConfig) => true
+            case (ReadOnlyDB, ReadOnlyDB) => true
+            case (DirectoryLocked, DirectoryLocked) => true
             case _ => false
         }
     }
@@ -69,5 +73,19 @@ public class BadgerException <: Exception {
     
     public static func invalidConfig(msg: String): BadgerException {
         return BadgerException(ErrorCode.InvalidConfig, "invalid configuration: ${msg}")
+    }
+
+    public static func readOnlyDB(): BadgerException {
+        return BadgerException(ErrorCode.ReadOnlyDB, "database is opened read-only")
+    }
+
+    public static func readOnlyDB(op: String): BadgerException {
+        return BadgerException(ErrorCode.ReadOnlyDB, "cannot ${op}: database is opened read-only")
+    }
+
+    public static func directoryLocked(dir: String, detail: String): BadgerException {
+        let extra = if (detail == "") { "" } else { " (${detail})" }
+        return BadgerException(ErrorCode.DirectoryLocked,
+            "data directory is locked by another process: ${dir}${extra}")
     }
 }

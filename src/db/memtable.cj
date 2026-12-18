@@ -6,6 +6,13 @@ import badgercj.skiplist.*
 import badgercj.arena.*
 import badgercj.table.*
 
+/** memtable 的 WAL 访问模式：正常读写 / 只读重放（只读库恢复）/ 不建 WAL（只读库当前表）。 */
+protected enum MemWALMode {
+    | MemWALReadWrite
+    | MemWALReadOnlyReplay
+    | MemWALDisabled
+}
+
 /**
  * MemTable - 内存表
  * 
@@ -19,6 +26,7 @@ protected class MemTable {
     private let atomicStorage: AtomicStorage
     private let refs: AtomicInt32
     private let walExists: Bool
+    private let walMode: MemWALMode
     private let sizeInBytes_: AtomicUInt64
     private let wal: ?WAL
     private let replaying: AtomicBool
@@ -33,10 +41,12 @@ protected class MemTable {
     
     // arenaBytes：可选的 arena 容量覆盖（Pebble 式渐进扩容用）。0 = 用 go 公式的目标值；
     // 传入更小值时按传入值分配（memtable 用满后靠 shouldFlush 轮换，见下）。
-    protected init(opt: Config, fid: Int64, walExists: Bool, arenaBytes!: Int64 = 0) {
+    protected init(opt: Config, fid: Int64, walExists: Bool, arenaBytes!: Int64 = 0,
+        walMode!: MemWALMode = MemWALMode.MemWALReadWrite) {
         this.opt = opt
         this.fid = fid
         this.walExists = walExists
+        this.walMode = walMode
         
         // arena 目标容量：共享公式在 arena_sizing.cj（MemTable 与 Badger 同一来源，避免漂移）。
         // 2.3 起批次预留改为 min(15% × MemTableSize, 2MB)，见 arenaTargetBytes 的说明。
@@ -59,21 +69,38 @@ protected class MemTable {
         this.maxBatchReserved_ = AtomicInt64(0)
         this.flushDone = AtomicBool(false)
         
-        if (opt.DisableWAL) {
-            this.wal = None
-        } else {
-            let walPath = opt.Dir + "/${fid}.mem"
-            // v2.0：WAL 走 mmap（预分配 = 2x MemTableSize，对齐 go 的 WAL 段容量；
-            // 与 arena 大小解耦——arena 只按「memtable 能装多少」算，WAL 段还要容纳
-            // 换段前最后一批写入，保持 2 倍余量）；
-            // Config.MmapWAL=false 时回退 v1.x 的 BufferedOutputStream 路径
-            this.wal = Some(WAL.open(walPath, capacity: Int64(opt.MemTableSize * 2), useMmap: opt.MmapWAL))
+        match (walMode) {
+            case MemWALDisabled =>
+                this.wal = None
+            case MemWALReadOnlyReplay =>
+                let walPath = opt.Dir + "/${fid}.mem"
+                this.wal = Some(WAL.openForRead(walPath, useMmap: opt.MmapWAL))
+            case MemWALReadWrite =>
+                if (opt.DisableWAL) {
+                    this.wal = None
+                } else {
+                    let walPath = opt.Dir + "/${fid}.mem"
+                    // v2.0：WAL 走 mmap（预分配 = 2x MemTableSize，对齐 go 的 WAL 段容量；
+                    // 与 arena 大小解耦——arena 只按「memtable 能装多少」算，WAL 段还要容纳
+                    // 换段前最后一批写入，保持 2 倍余量）；
+                    // Config.MmapWAL=false 时回退 v1.x 的 BufferedOutputStream 路径
+                    this.wal = Some(WAL.open(walPath, capacity: Int64(opt.MemTableSize * 2),
+                        useMmap: opt.MmapWAL))
+                }
         }
         
-        if (walExists && !opt.DisableWAL) {
-            replaying.store(true)
-            this.wal?.replay(this)
-            replaying.store(false)
+        match (walMode) {
+            case MemWALReadOnlyReplay =>
+                replaying.store(true)
+                this.wal?.replay(this)
+                replaying.store(false)
+            case MemWALReadWrite =>
+                if (walExists && !opt.DisableWAL) {
+                    replaying.store(true)
+                    this.wal?.replay(this)
+                    replaying.store(false)
+                }
+            case MemWALDisabled => ()
         }
     }
     
@@ -90,6 +117,9 @@ protected class MemTable {
     }
 
     public func put(key: Array<Byte>, vs: ValueStruct): Unit {
+        if (opt.ReadOnly && !replaying.load()) {
+            throw BadgerException.readOnlyDB("write memtable")
+        }
         let encoded = vs.encode()
         
         // arena 预检必须在 WAL 写入之前：否则失败事务的数据会残留 WAL，崩溃后 replay
@@ -132,6 +162,9 @@ protected class MemTable {
      * 语义与逐条 `put` 等价：arena 预检、WAL 顺序、maxVersion、sizeInBytes 统计一致。
      */
     public func putBatch(entries: ArrayList<(Array<Byte>, ValueStruct)>, start: Int64): Int64 {
+        if (opt.ReadOnly && !replaying.load()) {
+            throw BadgerException.readOnlyDB("write memtable")
+        }
         if (start >= entries.size) {
             return 0
         }
@@ -276,7 +309,10 @@ protected class MemTable {
     public func decrRef(): Unit {
         let old = refs.fetchSub(1)
         if (old == 1) {
-            this.wal?.delete()
+            match (walMode) {
+                case MemWALReadWrite => this.wal?.delete()
+                case _ => ()
+            }
         }
     }
     
@@ -297,7 +333,10 @@ protected class MemTable {
     }
     
     public func deleteWAL(): Unit {
-        this.wal?.delete()
+        match (walMode) {
+            case MemWALReadWrite => this.wal?.delete()
+            case _ => ()
+        }
     }
     
     public func getMaxVersion(): UInt64 {

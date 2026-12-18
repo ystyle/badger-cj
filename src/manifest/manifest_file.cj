@@ -12,14 +12,16 @@ protected class ManifestFile {
     private let manifest: Manifest
     private let mutex: Mutex
     private let inMemory: Bool
+    private let readOnly: Bool
     
-    private init(path: String, manifest: Manifest, inMemory: Bool) {
+    private init(path: String, manifest: Manifest, inMemory: Bool, readOnly!: Bool = false) {
         this.path = path
         this.file = None
         this.bufferedOut = None
         this.manifest = manifest
         this.mutex = Mutex()
         this.inMemory = inMemory
+        this.readOnly = readOnly
     }
     
     public static func memory(): ManifestFile {
@@ -46,6 +48,19 @@ protected class ManifestFile {
         mf.bufferedOut = BufferedOutputStream<File>(f, 4096)
         
         return mf
+    }
+
+    /**
+     * 只读打开：只加载现有 MANIFEST（缺失时返回空 manifest），不创建文件、不保留写句柄。
+     * 只读库上误调 saveChanges 直接抛只读错。
+     */
+    public static func openReadOnly(path: String): ManifestFile {
+        let mf = ManifestFile(path, Manifest(), false, readOnly: true)
+        let p = Path(path)
+        if (exists(p)) {
+            mf.loadFromFile()
+        }
+        mf
     }
     
     private func loadFromFile(): Unit {
@@ -84,6 +99,9 @@ protected class ManifestFile {
     }
     
     public func saveChanges(changes: ManifestChangeSet): Unit {
+        if (this.readOnly) {
+            throw Exception("manifest is opened read-only")
+        }
         mutex.lock()
         try {
             manifest.applyChanges(changes.changes)
@@ -110,7 +128,7 @@ protected class ManifestFile {
     }
     
     public func close(): Unit {
-        if (inMemory) {
+        if (inMemory || readOnly) {
             return
         }
         
