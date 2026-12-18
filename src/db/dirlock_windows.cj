@@ -8,7 +8,8 @@ import std.fs.*
  * Windows 不能对目录句柄做字节锁，也不支持共享锁的目录打开语义，因此用 sidecar 文件：
  * - 读写打开：`LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY`
  * - 只读打开：`LOCKFILE_FAIL_IMMEDIATELY`（共享锁，可多只读共存）
- * - 锁在 offset 4096 起的 1 字节（避开文件头部的 pid 诊断信息；允许在 EOF 之后加锁）
+ * - 锁在 offset 0 起的 1 字节（Windows 字节锁是 mandatory：其它进程读该文件会被拒，
+ *   错误文案里的持有者诊断信息可能读不到——只是少了提示，不影响锁正确性）
  * - 句柄关闭 / 进程被杀：内核释放锁；文件本身不删除（避免删后换 inode 绕过）
  */
 
@@ -21,7 +22,7 @@ private const W_FILE_ATTRIBUTE_NORMAL: UInt32 = 0x80u32
 private const W_LOCKFILE_FAIL_IMMEDIATELY: UInt32 = 0x00000001u32
 private const W_LOCKFILE_EXCLUSIVE_LOCK: UInt32 = 0x00000002u32
 private const W_ERROR_LOCK_VIOLATION: UInt32 = 33u32
-private const W_LOCK_OFFSET: UInt32 = 4096u32
+private const W_LOCK_OFFSET: UInt32 = 0u32
 
 @When[os == "Windows"]
 @C
@@ -146,9 +147,10 @@ protected class DirLock {
         }
         let flags = W_LOCKFILE_FAIL_IMMEDIATELY |
             (if (readOnly) { 0u32 } else { W_LOCKFILE_EXCLUSIVE_LOCK })
-        let ov = Array<DirLockOverlapped>(1, repeat: DirLockOverlapped())
-        ov[0].offset = W_LOCK_OFFSET
-        ov[0].offsetHigh = 0
+        var ovItem = DirLockOverlapped()
+        ovItem.offset = W_LOCK_OFFSET
+        ovItem.offsetHigh = 0
+        let ov = Array<DirLockOverlapped>(1, repeat: ovItem)
         var lockRet: Int32 = 0
         unsafe {
             let ovHandle = acquireArrayRawData(ov)
@@ -175,9 +177,10 @@ protected class DirLock {
         }
         released = true
         if (!handle.isNull()) {
-            let ov = Array<DirLockOverlapped>(1, repeat: DirLockOverlapped())
-            ov[0].offset = W_LOCK_OFFSET
-            ov[0].offsetHigh = 0
+            var ovItem = DirLockOverlapped()
+            ovItem.offset = W_LOCK_OFFSET
+            ovItem.offsetHigh = 0
+            let ov = Array<DirLockOverlapped>(1, repeat: ovItem)
             unsafe {
                 let ovHandle = acquireArrayRawData(ov)
                 UnlockFileEx(handle, 0, 1, 0, ovHandle.pointer)
