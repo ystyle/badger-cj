@@ -631,6 +631,8 @@ db.Backup(incrementalFile, since: lastBackupVersion)
 - Linux/macOS：对目录 fd 做 `flock`（`LOCK_EX`/`LOCK_SH`，`LOCK_NB` 失败即报错），不创建锁文件；
 - Windows：持久化 `<dir>/LOCK` + `LockFileEx`；只读端在 `LOCK` 缺失时会创建 0 字节元数据文件
   （不触碰数据文件）；
+- Windows 只读打开会关闭 SSTable 与 VLog 的 mmap（改走 File 读），避免 mmap-cj 当前映射句柄
+  `share=0` 导致第二个只读实例无法打开同一批文件；
 - 锁由内核持有：`SIGKILL`、崩溃、断电后自动释放；不做心跳/TTL，也不靠 pid 判活；
 - 只读可多开；读写与只读互斥；冲突抛 `ErrorCode.DirectoryLocked`。打开失败也会释放锁；
 - 只支持本地文件系统（NFS/CIFS 的锁语义不保证）；锁是 advisory 的，不能阻止无视锁的程序。
