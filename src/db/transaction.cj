@@ -49,6 +49,9 @@ public class Transaction {
     private var discarded: Bool
     
     public init(db: Badger, update!: Bool = true, readTs!: UInt64 = 0) {
+        if (update && db.isReadOnly()) {
+            throw BadgerException.readOnlyDB("newTransaction(update=true)")
+        }
         this.db = db
         this.update = update
         this.oracle = db.oracle

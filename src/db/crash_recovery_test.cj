@@ -31,6 +31,7 @@ class CrashRecoveryTest {
             txn.set("key2".toArray(), "value2".toArray())
         })
         db1.flushWAL()
+        testCrashSnapshotAndClose(dir, db1)
         
         // 数据文件层验证：未 close 前数据只在当前 memtable 的 WAL（.mem）里，无 .sst
         @Assert(testCountFilesWithSuffix(dir, ".sst") == 0, true)
@@ -187,10 +188,12 @@ class CrashRecoveryTest {
         let db1 = Badger.open(opt)
         db1.update({ txn => txn.set("key1".toArray(), "value1".toArray()) })
         db1.flushWAL()
+        testCrashSnapshotAndClose(dir, db1)
         
         let db2 = Badger.open(opt)
         db2.update({ txn => txn.set("key2".toArray(), "value2".toArray()) })
         db2.flushWAL()
+        testCrashSnapshotAndClose(dir, db2)
         
         let db3 = Badger.open(opt)
         
@@ -291,6 +294,7 @@ class CrashRecoveryTest {
             }
         })
         db1.flushWAL()
+        testCrashSnapshotAndClose(dir, db1)
         
         let db2 = Badger.open(opt)
         
@@ -327,6 +331,7 @@ class CrashRecoveryTest {
         db1.update({ txn =>
             txn.set("partial_key2".toArray(), "partial_value2".toArray())
         })
+        testCrashSnapshotAndClose(dir, db1)
         
         let db2 = Badger.open(opt)
         

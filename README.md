@@ -602,6 +602,7 @@ db.Backup(incrementalFile, since: lastBackupVersion)
 | `disableWAL` | false | 禁用 WAL（性能测试用） |
 | `detectConflicts` | true | 启用 SSI 冲突检测 |
 | `inMemory` | false | 纯内存模式（不持久化） |
+| `readOnly` | false | 只读打开（2.4）：不改数据目录、WAL 只在内存重放、写 API 抛 `ReadOnlyDB`；与 `inMemory` 互斥 |
 | `autoCloseOnExit` | false | 进程退出时自动关闭 |
 | `syncWrites` | false | 写入批次结束后 sync（msync），确保严格持久性 |
 | `mmapWAL` | true | WAL 走 mmap（段内固定映射 + 稀疏预分配，段满换段） |
@@ -616,6 +617,26 @@ db.Backup(incrementalFile, since: lastBackupVersion)
 | `arenaGrowthStartBytes` | 256 KB | 2.2 arena 渐进扩容起点（首张 memtable 用该值，每轮换翻倍、封顶目标值）；0 = 关闭渐进。单条大于当前 arena 时按需抬升 |
 | `streamingSSTable` | **true** | 流式落盘（2.2 引入、**2.3 起默认开**）：flush/compaction 边构建边写文件，不再留整表副本。实测吞吐无代价（120 vs 129 MB/s，p=0.083）、compaction 峰值 RSS 415→120MB；关掉可回退旧路径 |
 | `memTableBatchReserveBytes` | 0（自动） | 2.3 批次预留：0 = `min(15% × memTableSize, 2MB)`；显式值上限为 `memTableSize`。它决定每张 memtable 的 arena 目标 = `memTableSize + 预留 + 节点项` |
+
+## 只读模式与目录锁（2.4）
+
+`Config().withReadOnly(true)`（或 `Config(dir: ..., readOnly: true)`）提供**真正不写盘**的只读打开：
+不创建/补写 `FORMAT`、MANIFEST、新 WAL/VLog；不删除遗留空 WAL；不清理孤儿 `.sst`；不截断预分配的
+`.vlog`；遗留 WAL 只在内存重放；不启动 flusher / compactor / GC / 写管道；`close` 只释放映射与句柄。
+只读库上写 API（事务写、batch、`setRaw`、`compact`、`runVLogGC`、`Restore` 等）抛
+`BadgerException`（`ErrorCode.ReadOnlyDB`）；`isReadOnly()` 可查询。
+
+数据目录同时有**跨进程目录锁**（`Config.ReadOnly == false` 拿独占锁、只读拿共享锁）：
+
+- Linux/macOS：对目录 fd 做 `flock`（`LOCK_EX`/`LOCK_SH`，`LOCK_NB` 失败即报错），不创建锁文件；
+- Windows：持久化 `<dir>/LOCK` + `LockFileEx`；只读端在 `LOCK` 缺失时会创建 0 字节元数据文件
+  （不触碰数据文件）；
+- 锁由内核持有：`SIGKILL`、崩溃、断电后自动释放；不做心跳/TTL，也不靠 pid 判活；
+- 只读可多开；读写与只读互斥；冲突抛 `ErrorCode.DirectoryLocked`。打开失败也会释放锁；
+- 只支持本地文件系统（NFS/CIFS 的锁语义不保证）；锁是 advisory 的，不能阻止无视锁的程序。
+
+只读共享锁意味着**不能一边运行写服务一边直接只读打开同一目录**（拿不到锁会报错）；
+需要检查运行中的库请先停服务或 `cp -a` 一份副本。
 
 ## 容量规划与调参（cjHeapSize / memTableSize / numMemtables）
 

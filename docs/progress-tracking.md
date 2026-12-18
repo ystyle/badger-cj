@@ -1,8 +1,9 @@
 # Badger-cj 项目进度跟踪
 
-**最后更新：** 2026-11-30  
-**当前阶段：** 🔧 **v2.3.2 待发**：**多版本跨 block 的读路径**——① 同一 user key 的多版本被拆到相邻 block 时，`findBlock` 会停在组中段的块，块内下界 seek 只看得到偏旧的版本（写 10 版读到第 7 版；数据一直在盘上，错的是读）；修法：返回前回溯到这一组**最早的那一块**，判据看上一块**末条**，每步至多一次块读。② 回溯**不能**作用在「key 恰好等于块首」的情况（那会把精确命中推离目标块、`Table.get` 静默 miss）。用例 4 条（先红后绿，含精确 ts 读与块首精确命中守卫），全量 **493/493**，GitHub CI 绿（run 46345707651）。  
-**上一阶段：** ✅ **v2.3.0 已发布**（2026-11-10，master → 中心仓；tag v2.3.0）：把 P1-2/P1-4 两项评估结论落成默认——**流式落盘默认开**、**批次预留封顶 2MB**（新增 `Config.MemTableBatchReserveBytes`，公式收敛到 `arena_sizing.cj`）；全量 **481/481**、下游 5 库 + 忆时塔/cjreg 全绿、CI 绿。下一步：2.4 arena 原生化（等工具链 1.3.0 线）。
+**最后更新：** 2026-12-18  
+**当前阶段：** 🔧 **v2.4 开发中（未发版）**：**只读模式 + 进程目录锁**——① `Config.ReadOnly` 真只读打开：不写 FORMAT/MANIFEST、不创建 WAL/VLog、不删遗留 WAL/孤儿 `.sst`、不截断预分配 `.vlog`，遗留 WAL 只在内存重放，写 API 抛 `ErrorCode.ReadOnlyDB`；② 目录锁：写打开 EX、只读共享 SH，Unix 目录 fd `flock`、Windows `<dir>/LOCK` + `LockFileEx`，`LOCK_NB` 失败即报 `DirectoryLocked`，SIGKILL/断电由内核自动释放（跨进程 + SIGKILL 用例已验）。全量 **506/506**（Linux，本地 `cjpm test -j 4`；Windows/macOS 待 CI 可见性跑）。设计稿：`docs/plans/2026-12-18-readonly-and-lock-design.md`。  
+**上一阶段：** 🔧 **v2.3.2 待发**：**多版本跨 block 的读路径**——① 同一 user key 的多版本被拆到相邻 block 时，`findBlock` 会停在组中段的块，块内下界 seek 只看得到偏旧的版本（写 10 版读到第 7 版；数据一直在盘上，错的是读）；修法：返回前回溯到这一组**最早的那一块**，判据看上一块**末条**，每步至多一次块读。② 回溯**不能**作用在「key 恰好等于块首」的情况（那会把精确命中推离目标块、`Table.get` 静默 miss）。用例 4 条（先红后绿，含精确 ts 读与块首精确命中守卫），全量 **493/493**，GitHub CI 绿（run 46345707651）。  
+**更早阶段：** ✅ **v2.3.0 已发布**（2026-11-10，master → 中心仓；tag v2.3.0）：把 P1-2/P1-4 两项评估结论落成默认——**流式落盘默认开**、**批次预留封顶 2MB**（新增 `Config.MemTableBatchReserveBytes`，公式收敛到 `arena_sizing.cj`）；全量 **481/481**、下游 5 库 + 忆时塔/cjreg 全绿、CI 绿。下一步：2.4 arena 原生化（等工具链 1.3.0 线）。
 
 ---
 
@@ -10,7 +11,7 @@
 
 | 指标 | 状态 |
 |------|------|
-| **测试** | 486/486 通过 ✅（master；本地 -j 4 + GitHub CI Linux 绿，run 44251265768） |
+| **测试** | 506/506 通过 ✅（master；本地 `-j 4` Linux 绿；2.4 只读/目录锁新增 13 条） |
 | **性能** | 事务写入 ~694-879K keys/s（v1.6.21 口径）；2.0 的 mmap/分组提交重测见阶段 7.3 |
 | **API 对齐** | P0+P1 完成 + 2.0 补齐 WriteBatch/MergeOperator/Managed/Sequence/EstimateSize，对齐率 ~95% |
 | **版本** | **2.3.1**（2026-11-18 发布中心仓；tag v2.3.1）；1.x 维护线 release/1.6 = v1.6.23 |

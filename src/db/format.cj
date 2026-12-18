@@ -121,7 +121,7 @@ private func parseFormatFeatures(value: String, out: ArrayList<String>): Unit {
  * 打开目录时校验格式基线；缺失则补写当前格式。
  * 高于支持版本 / 未知 feature → 抛 invalidConfig（拒绝打开，不猜测）。
  */
-protected func ensureFormat(dir: String): Unit {
+protected func ensureFormat(dir: String, writeIfMissing!: Bool = true): Unit {
     let info = readFormat(dir)
     if (info.format > CurrentFormat) {
         throw BadgerException.invalidConfig(
@@ -130,7 +130,7 @@ protected func ensureFormat(dir: String): Unit {
     for (f in info.features) {
         throw BadgerException.invalidConfig("Unknown data feature '${f}'; refusing to open ${dir}")
     }
-    if (!exists(Path(formatPath(dir)))) {
+    if (writeIfMissing && !exists(Path(formatPath(dir)))) {
         writeFormat(dir)
     }
 }

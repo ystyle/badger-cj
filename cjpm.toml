@@ -60,6 +60,9 @@ output-type = "executable"
 output-type = "executable"
 compile-option = "--static -O2 -Woff unused"
 
+[package.package-configuration."badgercj.examples.lock_holder"]
+output-type = "executable"
+
 [package.package-configuration."badgercj.examples.sst_read_mem_perf"]
 output-type = "executable"
 

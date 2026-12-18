@@ -402,6 +402,7 @@ class PersistenceTest {
             txn.set("key2".toArray(), "value2".toArray())
         })
         db1.flushWAL()
+        testCrashSnapshotAndClose(dir, db1)
         
         let db2 = Badger.open(opt)
         
