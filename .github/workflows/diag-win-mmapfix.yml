@@ -1,0 +1,22 @@
+name: diag-win-mmapfix
+on: [push, workflow_dispatch]
+jobs:
+  test-windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Clone patched mmap-cj
+        run: git clone --branch fix/windows-share-mode --depth 1 https://github.com/ystyle/mmap-cj-macos-ci.git ../mmap-cj
+      - uses: Zxilly/setup-cangjie@v3
+        with:
+          channel: sts
+          version: auto
+          components: stdx
+      - name: Build and test
+        env:
+          CANGJIE_STDX_PATH: ${{ env.CANGJIE_STDX_PATH_STATIC }}/stdx
+        shell: pwsh
+        run: |
+          (Get-Content cjpm.toml) -replace '"mmapcj" = "1.1.1"', '"mmapcj" = { path = "../mmap-cj" }' | Set-Content cjpm.toml
+          cjpm test -j 4 --no-progress
